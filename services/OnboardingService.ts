@@ -18,6 +18,8 @@ const ONBOARDING_KEY = '@onboarding_completed_v1';
 const PENDING_KEY = '@onboarding_pending_v1';
 const CHECKLIST_KEY = '@getting_started_dismissed_v1';
 const NOTIF_CHOICE_KEY = '@notification_opt_in_v1';
+const GUEST_ENTRY_KEY = '@guest_entry_v1';
+const BACKUP_NUDGE_SNOOZE_KEY = '@backup_nudge_snoozed_v1';
 const TOUR_KEY_PREFIX = '@tour_seen_v1_';
 const LEDGER_KEY = 'grade_ledger_v2_data';
 
@@ -200,6 +202,51 @@ export const OnboardingService = {
     async restoreChecklist(): Promise<void> {
         try {
             await AsyncStorage.removeItem(CHECKLIST_KEY);
+        } catch {}
+    },
+
+    // ─── Guest entry & backup nudge (see utils/guestEntry.ts) ────────────────
+
+    /** When the student first chose "Continue without an account", or null. */
+    async getGuestEnteredAt(): Promise<number | null> {
+        try {
+            const raw = await AsyncStorage.getItem(GUEST_ENTRY_KEY);
+            const at = raw ? Number(raw) : NaN;
+            return Number.isFinite(at) ? at : null;
+        } catch {
+            return null;
+        }
+    },
+
+    /** Keeps the first entry time, so "guest for a week" counts from day one. */
+    async markGuestEntered(now: number = Date.now()): Promise<void> {
+        try {
+            if (!(await AsyncStorage.getItem(GUEST_ENTRY_KEY))) {
+                await AsyncStorage.setItem(GUEST_ENTRY_KEY, String(now));
+            }
+        } catch {}
+    },
+
+    /** On logout: a signed-out student starts again at Welcome. */
+    async clearGuestEntry(): Promise<void> {
+        try {
+            await AsyncStorage.multiRemove([GUEST_ENTRY_KEY, BACKUP_NUDGE_SNOOZE_KEY]);
+        } catch {}
+    },
+
+    async getBackupNudgeSnoozedAt(): Promise<number | null> {
+        try {
+            const raw = await AsyncStorage.getItem(BACKUP_NUDGE_SNOOZE_KEY);
+            const at = raw ? Number(raw) : NaN;
+            return Number.isFinite(at) ? at : null;
+        } catch {
+            return null;
+        }
+    },
+
+    async snoozeBackupNudge(now: number = Date.now()): Promise<void> {
+        try {
+            await AsyncStorage.setItem(BACKUP_NUDGE_SNOOZE_KEY, String(now));
         } catch {}
     },
 

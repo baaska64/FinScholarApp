@@ -23,6 +23,7 @@ import { AlertService } from '@/components/CustomAlert';
 import { getTheme, getBrand, Radius } from '@/constants/Theme';
 import GoogleIcon from '@/components/auth/GoogleIcon';
 import { useGoogleSignIn } from '@/components/auth/useGoogleSignIn';
+import { OnboardingService } from '@/services/OnboardingService';
 
 export default function LoginScreen() {
   const { mode } = useLocalSearchParams<{ mode?: string }>();
@@ -525,9 +526,13 @@ export default function LoginScreen() {
               </TouchableOpacity>
             </View>
 
-            {/* Offline Guest escape hatch */}
+            {/* Offline Guest escape hatch — remembered like Welcome's, so the
+                next launch opens the app instead of Welcome. */}
             <TouchableOpacity
-              onPress={() => router.replace('/(tabs)')}
+              onPress={async () => {
+                await OnboardingService.markGuestEntered();
+                router.replace('/(tabs)');
+              }}
               disabled={busy}
               activeOpacity={0.7}
               style={{ marginTop: 14, paddingVertical: 12, alignItems: 'center' }}

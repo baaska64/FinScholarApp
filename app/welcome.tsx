@@ -18,6 +18,7 @@ import Svg, { Defs, LinearGradient, RadialGradient, Stop, Rect, Circle, Path } f
 import { getTheme, getBrand, Radius } from '@/constants/Theme';
 import GoogleIcon from '@/components/auth/GoogleIcon';
 import { useGoogleSignIn } from '@/components/auth/useGoogleSignIn';
+import { OnboardingService } from '@/services/OnboardingService';
 
 const HERO_FIN = require('../assets/images/fin-hero-2d.png');
 
@@ -261,7 +262,10 @@ export default function WelcomeScreen() {
 
           {/* Secondary CTA: Offline-first guest entry */}
           <TouchableOpacity
-            onPress={() => router.replace('/(tabs)')}
+            onPress={async () => {
+              await OnboardingService.markGuestEntered();
+              router.replace('/(tabs)');
+            }}
             disabled={googleLoading}
             activeOpacity={0.8}
             accessibilityRole="button"

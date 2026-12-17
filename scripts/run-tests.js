@@ -161,6 +161,9 @@ async function run() {
     const { runOnboardingTests } = await import('../__tests__/onboarding.test.js');
     runOnboardingTests(harness.describe, harness.test);
 
+    const { runGuestEntryTests } = await import('../__tests__/guest-entry.test.js');
+    runGuestEntryTests(harness.describe, harness.test);
+
     const { runSpotlightTests } = await import('../__tests__/spotlight.test.js');
     runSpotlightTests(harness.describe, harness.test);
 

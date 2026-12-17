@@ -273,6 +273,8 @@ export default function ProfileScreen() {
     if (error) {
       AlertService.alert('Error', error.message);
     } else {
+      // Signed out is not the same as having chosen guest mode: start at Welcome.
+      await OnboardingService.clearGuestEntry();
       router.replace('/welcome');
     }
   }

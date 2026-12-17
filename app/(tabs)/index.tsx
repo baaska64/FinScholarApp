@@ -23,6 +23,7 @@ import AnimatedPressable from '@/components/ui/AnimatedPressable';
 import Badge from '@/components/ui/Badge';
 import Card from '@/components/ui/Card';
 import FinPose, { FinPoseName } from '@/components/ui/FinPose';
+import { countLedgerContent, shouldShowBackupNudge, backupNudgeBody } from '@/utils/guestEntry';
 import ProgressBar from '@/components/ui/ProgressBar';
 import { SyncService } from '@/services/SyncService';
 import { AlertService } from '@/components/CustomAlert';
@@ -179,6 +180,11 @@ export default function DashboardScreen() {
     const [showScannerModal, setShowScannerModal] = useState(false);
     const [showTermSetup, setShowTermSetup] = useState(false);
     const [checklistDismissed, setChecklistDismissed] = useState(true);
+    // Guest backup banner inputs. `authKnown` keeps it from flashing for a
+    // signed-in student while `user` is still null on first render.
+    const [authKnown, setAuthKnown] = useState(false);
+    const [guestEnteredAt, setGuestEnteredAt] = useState<number | null>(null);
+    const [nudgeSnoozedAt, setNudgeSnoozedAt] = useState<number | null>(null);
     const [isPremium, setIsPremium] = useState(false);
     
     const { selectedYear: activeYearId, selectedSemester: activeSemId } = useSemesterContext();
@@ -223,10 +229,31 @@ export default function DashboardScreen() {
         OnboardingService.dismissChecklist();
     }, []);
 
+    const loadNudgeState = useCallback(() => {
+        OnboardingService.getGuestEnteredAt().then(setGuestEnteredAt);
+        OnboardingService.getBackupNudgeSnoozedAt().then(setNudgeSnoozedAt);
+    }, []);
+
+    const handleSnoozeBackupNudge = useCallback(() => {
+        const now = Date.now();
+        setNudgeSnoozedAt(now);
+        OnboardingService.snoozeBackupNudge(now);
+    }, []);
+
     const gettingStartedSteps = useMemo(
         () => buildGettingStartedSteps(data, activeYearId, activeSemId, () => setShowTermSetup(true)),
         [data, activeYearId, activeSemId]
     );
+
+    const ledgerCounts = useMemo(() => countLedgerContent(data), [data]);
+    const showBackupNudge = authKnown && shouldShowBackupNudge({
+        isGuest: !user,
+        subjectCount: ledgerCounts.subjects,
+        taskCount: ledgerCounts.tasks,
+        guestEnteredAt,
+        snoozedAt: nudgeSnoozedAt,
+        now: Date.now(),
+    });
 
     // The welcome tour points at controls on this screen and the tab bar, so it
     // waits until the dashboard has rendered its real content.
@@ -241,6 +268,7 @@ export default function DashboardScreen() {
     useEffect(() => {
         supabase.auth.getSession().then(({ data: { session } }) => {
             setUser(session?.user ?? null);
+            setAuthKnown(true);
             // Restore premium status from Supabase on app launch
             if (session?.user) {
                 SyncService.checkAndRestorePremium().then(() => {
@@ -316,7 +344,8 @@ export default function DashboardScreen() {
         useCallback(() => {
             loadData();
             OnboardingService.isChecklistDismissed().then((dismissed) => setChecklistDismissed(dismissed));
-        }, [user])
+            loadNudgeState();
+        }, [user, loadNudgeState])
     );
 
     const onRefresh = async () => {
@@ -1167,6 +1196,62 @@ export default function DashboardScreen() {
                             onDismiss={handleDismissChecklist}
                             onStartTour={handleStartTour}
                         />
+                    </FadeInItem>
+                )}
+
+                {/* ══ Guest backup nudge ══════════════════════════════════════════
+                    Replaces asking guests to sign in on every launch: it waits
+                    until there is something worth losing (utils/guestEntry.ts)
+                    and "Not now" snoozes it. */}
+                {showBackupNudge && (
+                    <FadeInItem index={1} style={{ paddingHorizontal: GUTTER, marginBottom: 16 }}>
+                        <View style={{
+                            borderRadius: Radius['2xl'], padding: 16,
+                            backgroundColor: brand.wash, borderWidth: 1, borderColor: brand.washLine,
+                        }}>
+                            <View style={{ flexDirection: 'row', alignItems: 'flex-start' }}>
+                                <View style={{
+                                    width: 40, height: 40, borderRadius: 14, marginRight: 12,
+                                    alignItems: 'center', justifyContent: 'center',
+                                    backgroundColor: theme.surface, borderWidth: 1, borderColor: brand.washLine,
+                                }}>
+                                    <Ionicons name="cloud-upload-outline" size={20} color={brand.ink} />
+                                </View>
+                                <View style={{ flex: 1 }}>
+                                    <Text style={{ fontFamily: 'Nunito_800ExtraBold', fontSize: 15, color: theme.text }}>
+                                        Back up your semester
+                                    </Text>
+                                    <Text style={{ fontFamily: 'Nunito_400Regular', fontSize: 12.5, lineHeight: 17.5, color: theme.textSecondary, marginTop: 2 }}>
+                                        {backupNudgeBody(ledgerCounts)}
+                                    </Text>
+                                </View>
+                            </View>
+                            <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'flex-end', marginTop: 12, gap: 8 }}>
+                                <TouchableOpacity
+                                    onPress={handleSnoozeBackupNudge}
+                                    activeOpacity={0.7}
+                                    accessibilityRole="button"
+                                    accessibilityLabel="Not now, remind me later"
+                                    style={{ paddingVertical: 9, paddingHorizontal: 14 }}
+                                >
+                                    <Text style={{ fontFamily: 'Nunito_700Bold', fontSize: 13.5, color: theme.textSecondary }}>Not now</Text>
+                                </TouchableOpacity>
+                                <TouchableOpacity
+                                    onPress={() => router.push({ pathname: '/login', params: { mode: 'signup' } })}
+                                    activeOpacity={0.8}
+                                    accessibilityRole="button"
+                                    accessibilityLabel="Back up your semester: sign in or create an account"
+                                    style={{
+                                        flexDirection: 'row', alignItems: 'center',
+                                        paddingVertical: 9, paddingHorizontal: 16, borderRadius: Radius.lg,
+                                        backgroundColor: brand.solid,
+                                    }}
+                                >
+                                    <Ionicons name="cloud-upload" size={15} color="#ffffff" style={{ marginRight: 6 }} />
+                                    <Text style={{ fontFamily: 'Nunito_800ExtraBold', fontSize: 13.5, color: '#ffffff' }}>Back up</Text>
+                                </TouchableOpacity>
+                            </View>
+                        </View>
                     </FadeInItem>
                 )}
 
