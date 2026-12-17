@@ -1,327 +1,350 @@
-import { useRef, useEffect } from 'react';
+import React, { useCallback, useEffect, useRef } from 'react';
 import {
   View,
   Text,
   TouchableOpacity,
   Image,
-  StatusBar,
-  Platform,
   Animated,
-  Dimensions,
+  ActivityIndicator,
+  useWindowDimensions,
+  Easing,
 } from 'react-native';
-import { router } from 'expo-router';
+import { router, useFocusEffect } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import { useColorScheme } from 'nativewind';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { setStatusBarStyle } from 'expo-status-bar';
+import Svg, { Defs, LinearGradient, RadialGradient, Stop, Rect, Circle, Path } from 'react-native-svg';
+import { getTheme, getBrand, Radius } from '@/constants/Theme';
+import GoogleIcon from '@/components/auth/GoogleIcon';
+import { useGoogleSignIn } from '@/components/auth/useGoogleSignIn';
 
-const { width: SCREEN_W, height: SCREEN_H } = Dimensions.get('window');
+const HERO_FIN = require('../assets/images/fin-hero-2d.png');
 
 export default function WelcomeScreen() {
   const { colorScheme } = useColorScheme();
-  
-  // Force light mode
-  const isDark = false;
+  const isDark = colorScheme === 'dark';
+  const theme = getTheme(isDark);
+  const brand = getBrand(isDark);
+  const insets = useSafeAreaInsets();
+  const { width: SCREEN_W, height: SCREEN_H } = useWindowDimensions();
 
-  // ─── Colors ────────────────────────────────────────────────────────────
-  const heroBg = isDark ? '#4338ca' : '#4f46e5';
-  const pageBg = isDark ? '#151a23' : '#ffffff'; // Match cardBg to prevent ugly gaps at the bottom
-  const cardBg = isDark ? '#151a23' : '#ffffff';
-  const cardBorder = isDark ? '#232a37' : '#e3e5f0';
-  const textPrimary = isDark ? '#f1f2f9' : '#1e293b';
-  const textSecondary = isDark ? '#c2c6dc' : '#525f78';
-  const lip = isDark ? '#07090d' : '#d8dbea';
+  const { googleLoading, signInWithGoogle } = useGoogleSignIn();
 
-  // ─── Animations ────────────────────────────────────────────────────────
+  useFocusEffect(
+    useCallback(() => {
+      setStatusBarStyle('light');
+    }, [])
+  );
+
+  // Subtle ambient float + entrance settle (native driver only)
   const mascotFloat = useRef(new Animated.Value(0)).current;
-  const mascotScale = useRef(new Animated.Value(0.94)).current;
-  const titleFade = useRef(new Animated.Value(0)).current;
-  const cardSlide = useRef(new Animated.Value(0)).current;
-  const blob1 = useRef(new Animated.Value(0.5)).current;
-  const blob2 = useRef(new Animated.Value(0.4)).current;
-  const blob3 = useRef(new Animated.Value(0.3)).current;
-  const sparkle1 = useRef(new Animated.Value(0)).current;
-  const sparkle2 = useRef(new Animated.Value(0)).current;
+  const heroEnter = useRef(new Animated.Value(0)).current;
+  const sheetEnter = useRef(new Animated.Value(0)).current;
 
   useEffect(() => {
-    // Settle, don't bounce: the splash just showed this mascot at full size,
-    // so this is a continuation of that shot rather than a new entrance.
-    Animated.spring(mascotScale, {
-      toValue: 1, friction: 7, tension: 80, useNativeDriver: true,
-    }).start();
-
-    // Gentle float loop
-    Animated.loop(
-      Animated.sequence([
-        Animated.timing(mascotFloat, { toValue: -8, duration: 2000, useNativeDriver: true }),
-        Animated.timing(mascotFloat, { toValue: 0, duration: 2000, useNativeDriver: true }),
-      ])
-    ).start();
-
-    // Staggered entrance
-    Animated.stagger(100, [
-      Animated.spring(blob1, { toValue: 1, friction: 5, tension: 30, useNativeDriver: true }),
-      Animated.spring(blob2, { toValue: 1, friction: 5, tension: 30, useNativeDriver: true }),
-      Animated.spring(blob3, { toValue: 1, friction: 5, tension: 30, useNativeDriver: true }),
-      Animated.spring(titleFade, { toValue: 1, friction: 8, tension: 40, useNativeDriver: true }),
-      Animated.spring(cardSlide, { toValue: 1, friction: 7, tension: 35, useNativeDriver: true }),
+    Animated.parallel([
+      Animated.timing(heroEnter, {
+        toValue: 1,
+        duration: 420,
+        easing: Easing.out(Easing.cubic),
+        useNativeDriver: true,
+      }),
+      Animated.timing(sheetEnter, {
+        toValue: 1,
+        duration: 480,
+        delay: 70,
+        easing: Easing.out(Easing.cubic),
+        useNativeDriver: true,
+      }),
     ]).start();
 
-    // Sparkle twinkle loop
-    Animated.loop(
+    const floatLoop = Animated.loop(
       Animated.sequence([
-        Animated.timing(sparkle1, { toValue: 1, duration: 1200, useNativeDriver: true }),
-        Animated.timing(sparkle1, { toValue: 0.3, duration: 1200, useNativeDriver: true }),
+        Animated.timing(mascotFloat, {
+          toValue: -7,
+          duration: 2100,
+          easing: Easing.inOut(Easing.sin),
+          useNativeDriver: true,
+        }),
+        Animated.timing(mascotFloat, {
+          toValue: 0,
+          duration: 2100,
+          easing: Easing.inOut(Easing.sin),
+          useNativeDriver: true,
+        }),
       ])
-    ).start();
-    Animated.loop(
-      Animated.sequence([
-        Animated.delay(600),
-        Animated.timing(sparkle2, { toValue: 1, duration: 1000, useNativeDriver: true }),
-        Animated.timing(sparkle2, { toValue: 0.2, duration: 1000, useNativeDriver: true }),
-      ])
-    ).start();
+    );
+    floatLoop.start();
+    return () => floatLoop.stop();
   }, []);
 
+  const heroH = Math.max(300, Math.min(SCREEN_H * 0.52, 430));
+  const finSize = Math.min(SCREEN_W * 0.44, heroH * 0.5, 196);
+  const curveDepth = 30;
+
   return (
-    <View style={{ flex: 1, backgroundColor: pageBg }}>
-      <StatusBar barStyle="light-content" />
+    <View style={{ flex: 1, backgroundColor: theme.surface }}>
+      {/* ══ AZURE BRAND HERO STAGE ════════════════════════════════════════════ */}
+      <View style={{ height: heroH, width: '100%', overflow: 'hidden' }}>
+        <Svg
+          width={SCREEN_W}
+          height={heroH}
+          viewBox={`0 0 ${SCREEN_W} ${heroH}`}
+          style={{ position: 'absolute', top: 0, left: 0 }}
+        >
+          <Defs>
+            <LinearGradient id="welcomeSky" x1="0" y1="0" x2="0.15" y2="1">
+              <Stop offset="0%" stopColor={brand.heroFrom} />
+              <Stop offset="100%" stopColor={brand.heroTo} />
+            </LinearGradient>
+            <RadialGradient id="welcomeBloom" cx="50%" cy="46%" r="42%">
+              <Stop offset="0%" stopColor="#8ce0ff" stopOpacity={isDark ? '0.28' : '0.42'} />
+              <Stop offset="55%" stopColor="#45a8ff" stopOpacity={isDark ? '0.09' : '0.14'} />
+              <Stop offset="100%" stopColor={brand.heroTo} stopOpacity="0" />
+            </RadialGradient>
+          </Defs>
+          <Rect x="0" y="0" width={SCREEN_W} height={heroH} fill="url(#welcomeSky)" />
+          <Circle cx={SCREEN_W * 0.5} cy={heroH * 0.44} r={SCREEN_W * 0.44} fill="url(#welcomeBloom)" />
+          {/* Quiet ambient circles matching HeroBackdrop motif */}
+          <Circle cx={SCREEN_W * 0.92} cy={insets.top + 18} r={96} fill="rgba(255,255,255,0.06)" />
+          <Circle cx={SCREEN_W * 0.06} cy={heroH * 0.72} r={68} fill="rgba(255,255,255,0.045)" />
+          {/* Rising curved canvas horizon — matches Onboarding Slide 1 & Dashboard */}
+          <Path
+            d={`M 0 ${heroH - curveDepth} Q ${SCREEN_W / 2} ${heroH - curveDepth * 2.15} ${SCREEN_W} ${heroH - curveDepth} L ${SCREEN_W} ${heroH + 2} L 0 ${heroH + 2} Z`}
+            fill={theme.surface}
+          />
+        </Svg>
 
-      {/* ─── Theme Toggle Removed (Forced Light Mode) ─── */}
-
-      {/* ═══════════════════════════════════════════════════════════════════
-          HERO ZONE — Top 60% with mascot as the star
-          ═══════════════════════════════════════════════════════════════════ */}
-      <View
-        style={{
-          height: SCREEN_H * 0.58,
-          backgroundColor: heroBg,
-          overflow: 'visible', // Changed to visible so the graduation cap doesn't clip
-        }}
-      >
-        {/* ─── Subtle Decorative Blobs (very faint, pushed to edges) ─── */}
         <Animated.View
-          style={{
-            position: 'absolute', top: -70, left: -80,
-            width: 180, height: 180, borderRadius: 90,
-            backgroundColor: isDark ? 'rgba(99,102,241,0.08)' : 'rgba(255,255,255,0.06)',
-            transform: [{ scale: blob1 }],
-          }}
-        />
-        <Animated.View
-          style={{
-            position: 'absolute', top: 10, right: -60,
-            width: 140, height: 140, borderRadius: 70,
-            backgroundColor: isDark ? 'rgba(124,58,237,0.06)' : 'rgba(255,255,255,0.04)',
-            transform: [{ scale: blob2 }],
-          }}
-        />
-        <Animated.View
-          style={{
-            position: 'absolute', bottom: 80, left: -50,
-            width: 90, height: 90, borderRadius: 45,
-            backgroundColor: isDark ? 'rgba(56,189,248,0.05)' : 'rgba(255,255,255,0.04)',
-            transform: [{ scale: blob3 }],
-          }}
-        />
-
-        {/* ─── Sparkle Dots ─── */}
-        <Animated.View style={{ position: 'absolute', top: 100, left: 50, width: 4, height: 4, borderRadius: 2, backgroundColor: 'rgba(255,255,255,0.25)', opacity: sparkle1 }} />
-        <Animated.View style={{ position: 'absolute', top: 80, right: 70, width: 3, height: 3, borderRadius: 1.5, backgroundColor: 'rgba(255,255,255,0.2)', opacity: sparkle2 }} />
-
-        {/* ─── Mascot + Title ─── */}
-        <View
           style={{
             flex: 1,
             alignItems: 'center',
             justifyContent: 'center',
-            paddingTop: Platform.OS === 'ios' ? 80 : 70,
-            paddingBottom: 50,
+            paddingTop: insets.top + 10,
+            paddingBottom: curveDepth + 14,
+            opacity: heroEnter,
+            transform: [
+              {
+                translateY: heroEnter.interpolate({
+                  inputRange: [0, 1],
+                  outputRange: [14, 0],
+                }),
+              },
+            ],
           }}
         >
-          {/* Mascot — big and proud */}
-          <Animated.View
-            style={{
-              transform: [
-                { translateY: mascotFloat },
-                { scale: mascotScale },
-              ],
-              marginBottom: 20,
-            }}
-          >
-            <View style={{ width: 160, height: 160, alignItems: 'center', justifyContent: 'center' }}>
-              <Image
-                source={require('../assets/images/loginfin.png')}
-                style={{ width: SCREEN_W * 0.95, height: SCREEN_W * 0.95, position: 'absolute' }}
-                resizeMode="contain"
-              />
-            </View>
+          <Animated.View style={{ transform: [{ translateY: mascotFloat }] }}>
+            <Image
+              source={HERO_FIN}
+              style={{ width: finSize, height: finSize }}
+              resizeMode="contain"
+              accessibilityLabel="Fin, the FinScholar dolphin mascot"
+            />
           </Animated.View>
 
-          {/* Title */}
-          <Animated.View
-            style={{
-              opacity: titleFade,
-              transform: [{ translateY: titleFade.interpolate({ inputRange: [0, 1], outputRange: [20, 0] }) }],
-              alignItems: 'center',
-            }}
-          >
-            <Text
-              style={{
-                fontFamily: 'Nunito_900Black',
-                fontSize: 36,
-                color: '#ffffff',
-                letterSpacing: -0.5,
-                textAlign: 'center',
-              }}
-            >
-              FinScholar
-            </Text>
-            <Text
-              style={{
-                fontFamily: 'Nunito_600SemiBold',
-                fontSize: 15,
-                color: 'rgba(255,255,255,0.7)',
-                marginTop: 6,
-                textAlign: 'center',
-              }}
-            >
-              Your friendly academic companion 🐬
-            </Text>
-          </Animated.View>
-        </View>
-      </View>
-
-      {/* ═══════════════════════════════════════════════════════════════════
-          BOTTOM ZONE — Welcome card with CTA buttons
-          ═══════════════════════════════════════════════════════════════════ */}
-      <Animated.View
-        style={{
-          flex: 1,
-          marginTop: -36,
-          opacity: cardSlide,
-          transform: [{ translateY: cardSlide.interpolate({ inputRange: [0, 1], outputRange: [60, 0] }) }],
-        }}
-      >
-        <View
-          style={{
-            flex: 1,
-            padding: 28,
-            paddingHorizontal: 32,
-            borderTopLeftRadius: 32,
-            borderTopRightRadius: 32,
-            borderBottomLeftRadius: 0,
-            borderBottomRightRadius: 0,
-            backgroundColor: cardBg,
-            borderTopWidth: 1,
-            borderLeftWidth: 0,
-            borderRightWidth: 0,
-            borderBottomWidth: 0,
-            borderColor: cardBorder,
-            ...Platform.select({
-              ios: { shadowColor: '#000', shadowOffset: { width: 0, height: -4 }, shadowOpacity: isDark ? 0.3 : 0.08, shadowRadius: 16 },
-              android: { elevation: isDark ? 12 : 8 },
-            }),
-          }}
-        >
-          {/* Welcome heading */}
           <Text
             style={{
               fontFamily: 'Nunito_900Black',
-              fontSize: 26,
-              color: textPrimary,
-              marginBottom: 8,
+              fontSize: 32,
+              letterSpacing: -0.6,
+              color: brand.onHero,
+              marginTop: 6,
+              textAlign: 'center',
             }}
           >
-            Welcome! 👋
+            FinScholar
+          </Text>
+          <Text
+            style={{
+              fontFamily: 'Nunito_600SemiBold',
+              fontSize: 14,
+              color: brand.onHeroMuted,
+              marginTop: 3,
+              textAlign: 'center',
+            }}
+          >
+            Grades, schedules & study — offline-first.
+          </Text>
+        </Animated.View>
+      </View>
+
+      {/* ══ TACTILE BENTO ENTRY SHEET ═════════════════════════════════════════ */}
+      <Animated.View
+        style={{
+          flex: 1,
+          width: '100%',
+          maxWidth: 460,
+          alignSelf: 'center',
+          paddingHorizontal: 24,
+          paddingTop: 4,
+          paddingBottom: Math.max(24, insets.bottom + 14),
+          justifyContent: 'space-between',
+          opacity: sheetEnter,
+          transform: [
+            {
+              translateY: sheetEnter.interpolate({
+                inputRange: [0, 1],
+                outputRange: [20, 0],
+              }),
+            },
+          ],
+        }}
+      >
+        <View>
+          <Text
+            accessibilityRole="header"
+            style={{
+              fontFamily: 'Nunito_900Black',
+              fontSize: 24,
+              letterSpacing: -0.4,
+              color: theme.text,
+              textAlign: 'center',
+            }}
+          >
+            Ready for a calmer semester?
           </Text>
           <Text
             style={{
               fontFamily: 'Nunito_400Regular',
-              fontSize: 15,
-              color: textSecondary,
-              lineHeight: 22,
-              marginBottom: 28,
+              fontSize: 14,
+              lineHeight: 20,
+              color: theme.textSecondary,
+              textAlign: 'center',
+              marginTop: 6,
+              marginBottom: 24,
             }}
           >
-            Track your grades, manage tasks, and ace your semester — all in one place.
+            Sign in for cloud backup across devices, or jump straight in offline.
           </Text>
 
-          {/* Sign In / Sign Up buttons side by side */}
-          <View style={{ flexDirection: 'row', gap: 12, marginBottom: 16 }}>
-            {/* Sign In — Primary filled */}
-            <TouchableOpacity
-              style={{
-                flex: 1, height: 54, borderRadius: 16,
-                alignItems: 'center', justifyContent: 'center',
-                backgroundColor: '#4f46e5',
-                borderBottomWidth: 3,
-                borderBottomColor: '#3730a3',
-              }}
-              onPress={() => router.push({ pathname: '/login', params: { mode: 'signin' } })}
-              activeOpacity={0.85}
-            >
-              <Text style={{ fontFamily: 'Nunito_800ExtraBold', fontSize: 16, color: '#ffffff' }}>
-                Sign In
-              </Text>
-            </TouchableOpacity>
-
-            {/* Sign Up — Outlined */}
-            <TouchableOpacity
-              style={{
-                flex: 1, height: 54, borderRadius: 16,
-                alignItems: 'center', justifyContent: 'center',
-                backgroundColor: isDark ? 'rgba(129,140,248,0.10)' : '#eef0fe',
-                borderWidth: 1.5,
-                borderColor: isDark ? 'rgba(129,140,248,0.45)' : '#c7cbf7',
-                borderBottomWidth: 3,
-                borderBottomColor: isDark ? 'rgba(129,140,248,0.55)' : '#b3b8f2',
-              }}
-              onPress={() => router.push({ pathname: '/login', params: { mode: 'signup' } })}
-              activeOpacity={0.85}
-            >
-              <Text style={{ fontFamily: 'Nunito_800ExtraBold', fontSize: 16, color: '#4f46e5' }}>
-                Sign Up
-              </Text>
-            </TouchableOpacity>
-          </View>
-
-          {/* Guest access */}
+          {/* Primary CTA: Continue with Google (first-class, 1 tap) */}
           <TouchableOpacity
+            onPress={signInWithGoogle}
+            disabled={googleLoading}
+            activeOpacity={0.82}
+            accessibilityRole="button"
+            accessibilityLabel="Continue with Google"
             style={{
-              height: 52,
+              height: 54,
+              borderRadius: Radius.xl,
+              flexDirection: 'row',
               alignItems: 'center',
               justifyContent: 'center',
-              flexDirection: 'row',
-              borderRadius: 16,
-              backgroundColor: isDark ? 'rgba(255,255,255,0.04)' : '#f4f5fb',
-              borderWidth: 1,
-              borderColor: cardBorder,
-              borderBottomWidth: 2,
-              borderBottomColor: lip,
+              gap: 11,
+              backgroundColor: isDark ? theme.surfaceSecondary : '#ffffff',
+              borderWidth: 1.5,
+              borderColor: isDark ? theme.cardBorder : '#d6d9e8',
+              borderBottomWidth: 3,
+              borderBottomColor: theme.lip,
+              opacity: googleLoading ? 0.7 : 1,
+              marginBottom: 12,
             }}
+          >
+            {googleLoading ? (
+              <ActivityIndicator size="small" color={brand.solid} />
+            ) : (
+              <>
+                <GoogleIcon size={20} />
+                <Text
+                  style={{
+                    fontFamily: 'Nunito_800ExtraBold',
+                    fontSize: 15.5,
+                    color: theme.text,
+                  }}
+                >
+                  Continue with Google
+                </Text>
+              </>
+            )}
+          </TouchableOpacity>
+
+          {/* Secondary CTA: Offline-first guest entry */}
+          <TouchableOpacity
             onPress={() => router.replace('/(tabs)')}
-            activeOpacity={0.7}
+            disabled={googleLoading}
+            activeOpacity={0.8}
             accessibilityRole="button"
             accessibilityLabel="Continue without an account"
+            style={{
+              height: 52,
+              borderRadius: Radius.xl,
+              flexDirection: 'row',
+              alignItems: 'center',
+              justifyContent: 'center',
+              gap: 8,
+              backgroundColor: brand.wash,
+              borderWidth: 1,
+              borderColor: brand.washLine,
+              borderBottomWidth: 2.5,
+              borderBottomColor: isDark ? theme.lip : brand.washLine,
+            }}
           >
-            <Ionicons name="phone-portrait-outline" size={16} color={textSecondary} style={{ marginRight: 6 }} />
-            <Text style={{ fontFamily: 'Nunito_700Bold', fontSize: 14, color: textSecondary }}>
+            <Ionicons name="phone-portrait-outline" size={17} color={brand.ink} />
+            <Text
+              style={{
+                fontFamily: 'Nunito_800ExtraBold',
+                fontSize: 15,
+                color: brand.ink,
+              }}
+            >
               Continue without an account
             </Text>
           </TouchableOpacity>
 
-          <Text
+          {/* Quiet Email Auth Row */}
+          <View
             style={{
-              fontFamily: 'Nunito_400Regular',
-              fontSize: 12,
-              color: textSecondary,
-              textAlign: 'center',
-              marginTop: 12,
-              lineHeight: 17,
+              flexDirection: 'row',
+              alignItems: 'center',
+              justifyContent: 'center',
+              gap: 14,
+              marginTop: 18,
             }}
           >
-            Everything works offline. Signing in later adds cloud backup — nothing you enter now is lost.
-          </Text>
+            <TouchableOpacity
+              onPress={() => router.push({ pathname: '/login', params: { mode: 'signin' } })}
+              disabled={googleLoading}
+              activeOpacity={0.7}
+              hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+              accessibilityRole="button"
+              accessibilityLabel="Sign in with email"
+            >
+              <Text style={{ fontFamily: 'Nunito_700Bold', fontSize: 13.5, color: theme.textSecondary }}>
+                Sign in with email
+              </Text>
+            </TouchableOpacity>
+
+            <View style={{ width: 4, height: 4, borderRadius: 2, backgroundColor: theme.cardBorder }} />
+
+            <TouchableOpacity
+              onPress={() => router.push({ pathname: '/login', params: { mode: 'signup' } })}
+              disabled={googleLoading}
+              activeOpacity={0.7}
+              hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+              accessibilityRole="button"
+              accessibilityLabel="Create an account with email"
+            >
+              <Text style={{ fontFamily: 'Nunito_800ExtraBold', fontSize: 13.5, color: brand.ink }}>
+                Create account
+              </Text>
+            </TouchableOpacity>
+          </View>
         </View>
+
+        <Text
+          style={{
+            fontFamily: 'Nunito_400Regular',
+            fontSize: 11.5,
+            lineHeight: 16,
+            color: theme.textTertiary,
+            textAlign: 'center',
+            paddingHorizontal: 8,
+            marginTop: 12,
+          }}
+        >
+          Saved on your phone first. Signing in later adds cloud backup — nothing you enter now is lost.
+        </Text>
       </Animated.View>
     </View>
   );

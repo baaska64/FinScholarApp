@@ -15,6 +15,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import { useColorScheme } from 'nativewind';
 import { getTheme, Radius } from '@/constants/Theme';
+import { useKeyboardOpen } from '@/components/ui/useKeyboardOpen';
 
 interface KeyboardSheetProps {
     visible: boolean;
@@ -56,6 +57,10 @@ interface KeyboardSheetProps {
  *    rather than clipped.
  * 3. `keyboardShouldPersistTaps="handled"` — without it the first tap on the
  *    save button only dismisses the keyboard and the user has to tap twice.
+ * 4. The avoiding view is `enabled` only while the keyboard is up
+ *    (`useKeyboardOpen`). Under edge-to-edge an always-on one kept a
+ *    nav-bar-high pad after the keyboard closed, so the sheet stayed lifted
+ *    with the tab bar showing beneath it.
  */
 export default function KeyboardSheet({
     visible,
@@ -74,6 +79,7 @@ export default function KeyboardSheet({
     const isDark = colorScheme === 'dark';
     const theme = getTheme(isDark);
     const insets = useSafeAreaInsets();
+    const keyboardOpen = useKeyboardOpen();
 
     return (
         <Modal
@@ -83,7 +89,7 @@ export default function KeyboardSheet({
             onRequestClose={onClose}
             statusBarTranslucent
         >
-            <KeyboardAvoidingView behavior="padding" style={{ flex: 1, justifyContent: 'flex-end', backgroundColor: theme.overlay }}>
+            <KeyboardAvoidingView behavior="padding" enabled={keyboardOpen} style={{ flex: 1, justifyContent: 'flex-end', backgroundColor: theme.overlay }}>
                 <Pressable style={{ flex: 1 }} onPress={onClose} accessibilityLabel="Close" />
 
                 <View

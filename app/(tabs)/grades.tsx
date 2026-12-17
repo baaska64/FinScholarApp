@@ -1,5 +1,6 @@
-import React, { useState, useEffect, useCallback } from 'react';
-import { View, Text, ScrollView, Modal, TextInput, TouchableOpacity, Pressable, Image, ImageSourcePropType } from 'react-native';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
+import { View, Text, ScrollView, Modal, TextInput, TouchableOpacity, Pressable, Image, ImageSourcePropType, KeyboardAvoidingView } from 'react-native';
+import { useKeyboardOpen } from '@/components/ui/useKeyboardOpen';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { Ionicons } from '@expo/vector-icons';
@@ -7,7 +8,8 @@ import { supabase } from '@/services/supabaseClient';
 import { SyncService } from '@/services/SyncService';
 import { Calculator } from '@/utils/calculator';
 import { useColorScheme } from 'nativewind';
-import { useFocusEffect, router } from 'expo-router';
+import { useFocusEffect, router, useLocalSearchParams } from 'expo-router';
+import { useFocusedRef } from '@/components/useFocusedRef';
 import { setStatusBarStyle } from 'expo-status-bar';
 
 import GwaHero from '@/components/ledger/GwaHero';
@@ -18,7 +20,7 @@ import ActiveSubjectView from '@/components/ledger/ActiveSubjectView';
 import { AlertService } from '@/components/CustomAlert';
 import { useSemesterContext } from '@/components/SemesterContext';
 import { getTheme, getTints, getBrand, Typography, Radius } from '@/constants/Theme';
-import { getGradeTierColor, tierBreakdown } from '@/utils/gradeTiers';
+import { getGradeTierColor, getStandingNoun, tierBreakdown } from '@/utils/gradeTiers';
 import { readUngradedMode, ungradedShort, UNGRADED_MODES } from '@/utils/gradeEntry';
 import Card from '@/components/ui/Card';
 import AnimatedPressable from '@/components/ui/AnimatedPressable';
@@ -115,6 +117,7 @@ export default function GradeLedgerTab() {
 
   // ── Add Subject modal state
   const [showAddSubjectModal, setShowAddSubjectModal] = useState(false);
+  const keyboardOpen = useKeyboardOpen();
   const [newSubjectName, setNewSubjectName] = useState('');
   const [addSubjectError, setAddSubjectError] = useState('');
 
@@ -177,10 +180,12 @@ export default function GradeLedgerTab() {
     }, [loadLocalData])
   );
 
+  const focused = useFocusedRef();
   useEffect(() => {
       const unsubData = SyncService.subscribeDataChange(() => {
           setIsPremium(SyncService.getIsPremium());
-          loadLocalData();
+          // Off screen, skip the reload; focus reloads anyway (see useFocusedRef).
+          if (focused.current) loadLocalData();
       });
       const unsubState = SyncService.subscribe((state) => {
           setSyncStatus(state === 'conflict' ? 'offline' : state);
@@ -196,8 +201,24 @@ export default function GradeLedgerTab() {
     await SyncService.pushLocalChanges(newData);
   }, []);
 
+  // `action=addSubject` (the intro's "Add my first subject") opens the add
+  // sheet once per `trigger`, from the subject list rather than inside a subject.
+  const params = useLocalSearchParams<{ action?: string; trigger?: string }>();
+  const handledAdd = useRef<string | null>(null);
+  useEffect(() => {
+    if (params.action !== 'addSubject' || !data) return;
+    const key = String(params.trigger ?? '');
+    if (handledAdd.current === key) return;
+    handledAdd.current = key;
+    setActiveSubId(null);
+    setNewSubjectName('');
+    setAddSubjectError('');
+    setShowAddSubjectModal(true);
+  }, [params.action, params.trigger, data]);
+
   // First visit only: point at whichever "add subject" control is on screen.
-  useScreenTour(TOUR_KEYS.grades, GRADES_TOUR, data !== null);
+  // Held while the add sheet is open so the tour never lands on top of it.
+  useScreenTour(TOUR_KEYS.grades, GRADES_TOUR, data !== null && !showAddSubjectModal);
 
   if (!data) return (
     <SafeAreaView edges={['left', 'right']} style={{ flex: 1, backgroundColor: theme.background }}>
@@ -209,6 +230,7 @@ export default function GradeLedgerTab() {
   const currentYear = data.years?.find((y: any) => y.id === activeYearId);
   const currentSem = currentYear?.semesters?.find((s: any) => s.id === activeSemId);
   const system = data.settings?.gradingSystem || '1_IS_BEST';
+  const standingLabel = getStandingNoun(system);
   const systemLabel = GRADING_SYSTEMS.find(s => s.key === system)?.label || '1.0 is Best';
 
   const ungraded = readUngradedMode(data.settings);
@@ -307,8 +329,8 @@ export default function GradeLedgerTab() {
     AlertService.alert(
       isCurrentlyTracked ? 'Pause Grade Tracking' : 'Resume Grade Tracking',
       isCurrentlyTracked
-        ? `"${subject.name}" will be excluded from GWA calculations. You can re-enable it anytime.`
-        : `"${subject.name}" will be included in GWA calculations again.`,
+        ? `"${subject.name}" will be excluded from ${standingLabel} calculations. You can re-enable it anytime.`
+        : `"${subject.name}" will be included in ${standingLabel} calculations again.`,
       [
         { text: 'Cancel', style: 'cancel' },
         {
@@ -448,7 +470,7 @@ export default function GradeLedgerTab() {
              tabs read as one app. What differs is below it. ═══════════════ */}
       <View style={{ backgroundColor: brand.heroFrom, paddingTop: insets.top, zIndex: 10 }}>
         <View style={{ flexDirection: 'row', alignItems: 'center', paddingHorizontal: GUTTER, paddingTop: 6, paddingBottom: 8, gap: 8 }}>
-          <View style={{ flex: 1 }}>
+          <View style={{ flex: 1, minWidth: 0 }}>
             <Text accessibilityRole="header" numberOfLines={1} style={{ fontFamily: 'Nunito_900Black', fontSize: 20, color: brand.onHero, letterSpacing: -0.4 }}>
               Grades
             </Text>
@@ -465,12 +487,12 @@ export default function GradeLedgerTab() {
                   accessibilityRole="button"
                   accessibilityLabel={`Active term: ${label}. Tap to switch term.`}
                   hitSlop={{ top: 6, bottom: 6, left: 6, right: 10 }}
-                  style={{ alignSelf: 'flex-start', flexDirection: 'row', alignItems: 'center', paddingVertical: 2, paddingRight: 4 }}
+                  style={{ alignSelf: 'flex-start', maxWidth: '100%', flexDirection: 'row', alignItems: 'center', paddingVertical: 2, paddingRight: 4 }}
                 >
-                  <Text numberOfLines={1} style={{ maxWidth: 190, fontFamily: 'Nunito_700Bold', fontSize: 12, color: brand.onHeroMuted }}>
+                  <Text numberOfLines={1} style={{ flexShrink: 1, fontFamily: 'Nunito_700Bold', fontSize: 12, color: brand.onHeroMuted }}>
                     {label}
                   </Text>
-                  <Ionicons name="chevron-down" size={12} color={brand.onHeroMuted} style={{ marginLeft: 3 }} />
+                  <Ionicons name="chevron-down" size={12} color={brand.onHeroMuted} style={{ marginLeft: 3, flexShrink: 0 }} />
                 </TouchableOpacity>
               )}
             />
@@ -555,7 +577,7 @@ export default function GradeLedgerTab() {
               />
             ) : (
               <Text style={{ fontFamily: 'Nunito_700Bold', fontSize: 14, lineHeight: 20, color: brand.onHeroMuted, maxWidth: 300 }}>
-                Every score you log rolls up into your subject grades, your semester GWA and your standing overall.
+                Every score you log rolls up into your subject grades, your semester {standingLabel} and your standing overall.
               </Text>
             )}
           </View>
@@ -621,7 +643,7 @@ export default function GradeLedgerTab() {
                 <EmptyPanel
                   theme={theme} tint={tints.grades} icon="book-outline" fin={FIN_STUDYING}
                   title="No subjects yet"
-                  body="Add each subject with its units and passing mark, then log scores as they come in. Your GWA updates as you go."
+                  body={`Add each subject with its units and passing mark, then log scores as they come in. Your ${standingLabel} updates as you go.`}
                   actionLabel="Add your first subject"
                   actionIcon="add-circle"
                   onAction={handleAddSubject}
@@ -645,7 +667,7 @@ export default function GradeLedgerTab() {
                             </View>
                           </View>
                           <Text numberOfLines={2} style={{ fontFamily: 'Nunito_600SemiBold', fontSize: 12, lineHeight: 16, color: theme.textSecondary, marginTop: 2 }}>
-                            {unitsCounted} unit{unitsCounted !== 1 ? 's' : ''} counted · {trackedSubjects.length} of {allSubjects.length} in your GWA
+                            {unitsCounted} unit{unitsCounted !== 1 ? 's' : ''} counted · {trackedSubjects.length} of {allSubjects.length} in your {standingLabel}
                             {pausedCount > 0 ? ` · ${pausedCount} paused` : ''}
                           </Text>
                         </View>
@@ -773,7 +795,7 @@ export default function GradeLedgerTab() {
                                     accessibilityRole="tab"
                                     accessibilityState={{ selected: active }}
                                     accessibilityLabel={opt.key === 'tracked'
-                                      ? `Counted towards GWA, ${opt.count} subjects`
+                                      ? `Counted towards ${standingLabel}, ${opt.count} subjects`
                                       : `All subjects, ${opt.count}`}
                                     style={{
                                       flexDirection: 'row', alignItems: 'center', gap: 5,
@@ -813,7 +835,7 @@ export default function GradeLedgerTab() {
                         <Image source={FIN_SLEEPING} style={{ width: 132, height: 132, marginBottom: -10 }} resizeMode="contain" accessible={false} />
                         <Text style={{ fontFamily: 'Nunito_900Black', fontSize: 16, color: theme.text, textAlign: 'center' }}>Nothing counted right now</Text>
                         <Text style={{ fontFamily: 'Nunito_400Regular', fontSize: 12.5, lineHeight: 18, color: theme.textSecondary, textAlign: 'center', marginTop: 4, marginBottom: 12 }}>
-                          All {allSubjects.length} subject{allSubjects.length > 1 ? 's' : ''} in this term are paused, so none are in your GWA.
+                          All {allSubjects.length} subject{allSubjects.length > 1 ? 's' : ''} in this term are paused, so none are in your {standingLabel}.
                         </Text>
                         <TouchableOpacity
                           onPress={() => setActiveTab('all')}
@@ -869,7 +891,7 @@ export default function GradeLedgerTab() {
                   {/* Explains why a paused subject is greyed out, only when one is */}
                   {activeTab === 'all' && pausedCount > 0 && (
                     <Text style={{ fontFamily: 'Nunito_400Regular', fontSize: 11.5, color: theme.textTertiary, textAlign: 'center', marginTop: 12, lineHeight: 16 }}>
-                      {pausedCount} paused subject{pausedCount > 1 ? 's are' : ' is'} left out of your GWA.
+                      {pausedCount} paused subject{pausedCount > 1 ? 's are' : ' is'} left out of your {standingLabel}.
                       {'\n'}Resume one from the ⋮ menu on its row.
                     </Text>
                   )}
@@ -904,7 +926,7 @@ export default function GradeLedgerTab() {
               {menuSubject?.name}
             </Text>
             <Text style={{ fontFamily: 'Nunito_400Regular', fontSize: 12.5, color: theme.textTertiary, marginBottom: 14 }}>
-              {menuSubject?.gradeTrackingEnabled === false ? 'Paused · not counted in your GWA' : 'Counted in your GWA'}
+              {menuSubject?.gradeTrackingEnabled === false ? `Paused · not counted in your ${standingLabel}` : `Counted in your ${standingLabel}`}
             </Text>
 
             {[
@@ -921,8 +943,8 @@ export default function GradeLedgerTab() {
                 icon: (menuSubject?.gradeTrackingEnabled === false ? 'play-circle-outline' : 'pause-circle-outline') as keyof typeof Ionicons.glyphMap,
                 label: menuSubject?.gradeTrackingEnabled === false ? 'Resume grade tracking' : 'Pause grade tracking',
                 hint: menuSubject?.gradeTrackingEnabled === false
-                  ? 'Include this subject in GWA again'
-                  : 'Keep the scores, leave it out of your GWA',
+                  ? `Include this subject in ${standingLabel} again`
+                  : `Keep the scores, leave it out of your ${standingLabel}`,
                 tint: tints.tasks,
                 onPress: () => handleToggleTracking(menuSubject.id),
               },
@@ -985,7 +1007,10 @@ export default function GradeLedgerTab() {
         animationType="slide"
         onRequestClose={() => setShowAddSubjectModal(false)}
       >
-        <View style={{ flex: 1, justifyContent: 'flex-end', backgroundColor: theme.overlay }}>
+        {/* A bare Modal gets no keyboard handling on Android (its dialog window
+            is not resized), so the keyboard covered the name field and the Add
+            button. Padding only while the keyboard is up — see useKeyboardOpen. */}
+        <KeyboardAvoidingView behavior="padding" enabled={keyboardOpen} style={{ flex: 1, justifyContent: 'flex-end', backgroundColor: theme.overlay }}>
           <Pressable style={{ flex: 1 }} onPress={() => setShowAddSubjectModal(false)} />
           <View
             style={{
@@ -1068,7 +1093,7 @@ export default function GradeLedgerTab() {
               </Text>
             </AnimatedPressable>
           </View>
-        </View>
+        </KeyboardAvoidingView>
       </Modal>
 
       {/* ══ Ledger settings ═══════════════════════════════════════════════ */}
@@ -1144,7 +1169,7 @@ export default function GradeLedgerTab() {
 
           <Text style={{ ...microLabel, marginBottom: 4, paddingLeft: 2 }}>Scores not entered yet</Text>
           <Text style={{ fontFamily: 'Nunito_400Regular', fontSize: 11.5, lineHeight: 16, color: theme.textTertiary, marginBottom: 8, paddingLeft: 2 }}>
-            How work that hasn't been graded counts in every grade and GWA. "On track for" always shows where your current pace lands.
+            How work that hasn't been graded counts in every grade and {standingLabel}. "On track for" always shows where your current pace lands.
           </Text>
           <Card padding={0} radius={Radius.xl} style={{ overflow: 'hidden', marginBottom: 24 }}>
             {UNGRADED_MODES.map((m, i) => {

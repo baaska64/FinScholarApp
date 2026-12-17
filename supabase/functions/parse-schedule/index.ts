@@ -1,9 +1,82 @@
-import "jsr:@supabase/functions-js/edge-runtime.d.ts"
+import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
   'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type',
 };
+
+const MODELS: Array<{ id: string; thinkingLevel?: 'MINIMAL' | 'LOW' | 'MEDIUM' | 'HIGH' }> = [
+  // gemini-3.1-flash-lite is consistently fast (2-6s) with less 503 contention than 3.5-flash-lite.
+  { id: 'gemini-3.1-flash-lite', thinkingLevel: 'MINIMAL' },
+  { id: 'gemini-3.5-flash-lite', thinkingLevel: 'MINIMAL' },
+  { id: 'gemini-3.6-flash', thinkingLevel: 'MINIMAL' },
+  { id: 'gemini-3.5-flash', thinkingLevel: 'MINIMAL' },
+  // Ultimate alias fallback with no thinkingConfig so future Gemini generations never break on config schema.
+  { id: 'gemini-flash-latest' },
+];
+
+const MODEL_TIMEOUT_MS = 18_000;
+
+const RETRYABLE_STATUS = new Set([404, 429, 500, 502, 503, 504, 529]);
+
+function extractResponseText(data: any): string {
+  const parts = data?.candidates?.[0]?.content?.parts;
+  if (!Array.isArray(parts)) return '';
+  const textPart = parts.find((p: any) => typeof p?.text === 'string' && !p?.thought) || parts[0];
+  return typeof textPart?.text === 'string' ? textPart.text : '';
+}
+
+async function callGeminiWithFallback(apiKey: string, parts: any[], generationConfig: Record<string, any>) {
+  let lastError = 'Gemini API request failed.';
+
+  for (const model of MODELS) {
+    const config: Record<string, any> = {
+      ...generationConfig,
+      ...(model.thinkingLevel ? { thinkingConfig: { thinkingLevel: model.thinkingLevel } } : {}),
+    };
+
+    let response: Response;
+    try {
+      response = await fetch(
+        `https://generativelanguage.googleapis.com/v1beta/models/${model.id}:generateContent?key=${apiKey}`,
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          signal: AbortSignal.timeout(MODEL_TIMEOUT_MS),
+          body: JSON.stringify({
+            contents: [{ parts }],
+            generationConfig: config,
+          }),
+        }
+      );
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      console.error(`[parse-schedule] ${model.id} timed out / network error:`, msg);
+      lastError = `Timed out waiting for ${model.id}`;
+      continue;
+    }
+
+    const data = await response.json().catch(() => ({}));
+    if (response.ok) {
+      const text = extractResponseText(data);
+      if (text) return { text, model: model.id };
+      lastError = `Empty response from ${model.id}`;
+      continue;
+    }
+
+    const msg = data?.error?.message || JSON.stringify(data);
+    console.error(`[parse-schedule] ${model.id} failed (${response.status}):`, msg);
+    lastError = msg;
+
+    const isConfigOrDeprecation =
+      response.status === 400 && /thinking|no longer available|not found|deprecated/i.test(msg);
+    if (!RETRYABLE_STATUS.has(response.status) && !isConfigOrDeprecation) {
+      break;
+    }
+  }
+
+  throw new Error(lastError);
+}
 
 Deno.serve(async (req) => {
   if (req.method === 'OPTIONS') {
@@ -12,14 +85,13 @@ Deno.serve(async (req) => {
 
   try {
     const { base64Data, customInstructions } = await req.json();
-    if (!base64Data) throw new Error("Missing base64Data");
+    if (!base64Data) throw new Error('Missing base64Data');
 
-    const apiKey = Deno.env.get("GEMINI_API_KEY");
-    if (!apiKey) throw new Error("GEMINI_API_KEY is not set in the Edge Function secrets.");
+    const apiKey = Deno.env.get('GEMINI_API_KEY');
+    if (!apiKey) throw new Error('GEMINI_API_KEY is not set in the Edge Function secrets.');
 
-    // Extract mime type and raw base64 string
     const match = base64Data.match(/^data:(image\/[a-zA-Z0-9-.+]+);base64,(.*)$/);
-    if (!match) throw new Error("Invalid image format. Expected data:image/...;base64,...");
+    if (!match) throw new Error('Invalid image format. Expected data:image/...;base64,...');
     const mimeType = match[1];
     const rawBase64 = match[2];
 
@@ -58,107 +130,60 @@ Rules:
    non-schedule content.
 ${customInstructions ? `
 Additional user instructions (follow these too):
-${customInstructions}` : ""}`;
+${customInstructions}` : ''}`;
 
-    const response = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/gemini-flash-latest:generateContent?key=${apiKey}`, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json"
-      },
-      body: JSON.stringify({
-        contents: [
-          {
-            parts: [
-              { text: prompt },
-              {
-                inlineData: {
-                  mimeType: mimeType,
-                  data: rawBase64
-                }
-              }
-            ]
-          }
-        ],
-        generationConfig: {
-          // The model now only transcribes; day expansion and time arithmetic
-          // happen in utils/scheduleParsing.ts, which is deterministic and
-          // covered by tests. That removes the one part of this job that
-          // needed reasoning, so the thinking pass is pure latency.
-          // Drop this field entirely if the model behind `-latest` rejects it.
-          thinkingConfig: { thinkingBudget: 0 },
-          // The same timetable should parse the same way every time.
-          temperature: 0,
-          maxOutputTokens: 8192,
-          // Guarantees a valid JSON array: no prose to strip, no repair step,
-          // and fewer output tokens than "here is your schedule: [...]".
-          responseMimeType: "application/json",
-          responseSchema: {
-            type: "ARRAY",
-            items: {
-              type: "OBJECT",
-              properties: {
-                name: { type: "STRING" },
-                // Verbatim day text — "MWF", "TTh", "Mon-Fri", "Tuesday".
-                // utils/scheduleParsing.ts expands this into ledger day indices.
-                day: { type: "STRING" },
-                // Verbatim clock times — "8:00 AM", "13:30".
-                startTime: { type: "STRING" },
-                endTime: { type: "STRING" },
-                room: { type: "STRING" },
-                instructor: { type: "STRING" }
-              },
-              required: ["name", "day", "startTime"]
-            }
-          }
-        }
-      }),
-    });
+    const { text: rawText, model } = await callGeminiWithFallback(
+      apiKey,
+      [
+        { text: prompt },
+        { inlineData: { mimeType, data: rawBase64 } },
+      ],
+      {
+        temperature: 0,
+        maxOutputTokens: 8192,
+        responseMimeType: 'application/json',
+        responseSchema: {
+          type: 'ARRAY',
+          items: {
+            type: 'OBJECT',
+            properties: {
+              name: { type: 'STRING' },
+              day: { type: 'STRING' },
+              startTime: { type: 'STRING' },
+              endTime: { type: 'STRING' },
+              room: { type: 'STRING' },
+              instructor: { type: 'STRING' },
+            },
+            required: ['name', 'day', 'startTime'],
+          },
+        },
+      }
+    );
 
-    const data = await response.json();
-
-    if (!response.ok) {
-      console.error("Gemini API Error:", data);
-      throw new Error(data.error?.message || JSON.stringify(data));
-    }
-
-    if (!data.candidates || !data.candidates[0]?.content?.parts || !data.candidates[0].content.parts[0]) {
-      console.error("Gemini Unexpected Response:", data);
-      throw new Error("Unexpected response from Gemini API: " + JSON.stringify(data));
-    }
-
-    let ocrText = data.candidates[0].content.parts[0].text || "";
-    console.log("AI raw output:", ocrText);
-
-    // Robustly extract JSON array from potential conversational text
+    let ocrText = rawText.trim();
     const jsonMatch = ocrText.match(/\[[\s\S]*\]/);
-    if (jsonMatch) {
-      ocrText = jsonMatch[0];
-    } else {
-      console.error("No JSON array brackets found in output");
-    }
-    
-    ocrText = ocrText.trim();
+    if (jsonMatch) ocrText = jsonMatch[0];
 
-    let parsed = [];
+    let parsed: any[];
     try {
       parsed = JSON.parse(ocrText);
-    } catch (e) {
-      console.error("Failed to parse JSON from AI", e);
-      throw new Error("AI returned invalid JSON format.");
+    } catch {
+      throw new Error('AI returned invalid JSON format.');
     }
 
     if (!Array.isArray(parsed) || parsed.length === 0) {
-      throw new Error("Could not extract any schedule entries from the image.");
+      throw new Error('Could not extract any schedule entries from the image.');
     }
+
+    console.log(`[parse-schedule] extracted ${parsed.length} entries via ${model}`);
 
     return new Response(JSON.stringify(parsed), {
       headers: { ...corsHeaders, 'Content-Type': 'application/json' },
       status: 200,
     });
-
   } catch (error: unknown) {
     const message = error instanceof Error ? error.message : String(error);
-    console.error("Edge function error:", message);
+    console.error('[parse-schedule] error:', message);
     return new Response(JSON.stringify({ error: message }), {
       headers: { ...corsHeaders, 'Content-Type': 'application/json' },
       status: 500,

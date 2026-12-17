@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { View, Text, TouchableOpacity, Image, Animated, Easing, TextInput, Keyboard } from 'react-native';
+import { View, Text, TouchableOpacity, Animated, Easing, TextInput, Keyboard } from 'react-native';
+import FinPose, { type FinPoseName } from '@/components/ui/FinPose';
 import { Ionicons } from '@expo/vector-icons';
 import { useColorScheme } from 'nativewind';
 import KeyboardSheet from '@/components/ui/KeyboardSheet';
@@ -64,11 +65,9 @@ export default function FocusSheet({ visible, onClose, timer }: FocusSheetProps)
         ]).start();
     }, [timer.timeLeft, scale]);
 
-    const mascot = timer.isRunning
-        ? require('../../assets/images/studying.png')
-        : timer.timeLeft === 0
-            ? require('../../assets/images/happy.png')
-            : require('../../assets/images/sleeping.png');
+    // On-model poses (see `FinPose`): thinking while the clock runs, cheering
+    // when a session lands, resting while it waits.
+    const pose: FinPoseName = timer.isRunning ? 'think' : timer.timeLeft === 0 ? 'cheer' : 'rest';
 
     // Focus is INDIGO — the app's own colour — and break is emerald.
     // `tints.tasks` (amber) is the tab's domain tint, correct on the app bar
@@ -184,7 +183,9 @@ export default function FocusSheet({ visible, onClose, timer }: FocusSheetProps)
                 }}
             >
                 <Animated.View style={{ transform: [{ translateY: float }, { scale }] }}>
-                    <Image source={mascot} style={{ width: 120, height: 120 }} resizeMode="contain" />
+                    <View style={{ width: 120, height: 120, alignItems: 'center', justifyContent: 'center' }}>
+                        <FinPose pose={pose} height={112} swappable />
+                    </View>
                 </Animated.View>
 
                 <Text

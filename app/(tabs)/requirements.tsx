@@ -1,16 +1,22 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { View, Text, ScrollView, TouchableOpacity, TextInput, RefreshControl, Image, LayoutAnimation } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import { View, Text, ScrollView, TouchableOpacity, TextInput, RefreshControl, LayoutAnimation } from 'react-native';
+import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
+import { setStatusBarStyle } from 'expo-status-bar';
 import { useColorScheme } from 'nativewind';
 import { Ionicons } from '@expo/vector-icons';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { SyncService } from '@/services/SyncService';
 import { useFocusEffect, useLocalSearchParams, router } from 'expo-router';
+import { useFocusedRef } from '@/components/useFocusedRef';
 import Tabs from '@/components/ledger/Tabs';
 import { AlertService } from '@/components/CustomAlert';
 import { useSemesterContext } from '@/components/SemesterContext';
-import { getTheme, getTints, Radius } from '@/constants/Theme';
-import ProgressBar from '@/components/ui/ProgressBar';
+import { getBrand, getTheme, getTints, Radius } from '@/constants/Theme';
+import BandSurface from '@/components/dashboard/BandSurface';
+import PremiumPaywallModal from '@/components/PremiumPaywallModal';
+import Card from '@/components/ui/Card';
+import FinPose, { type FinPoseName } from '@/components/ui/FinPose';
+import TaskScoreboard from '@/components/tasks/TaskScoreboard';
 import { ListSkeleton } from '@/components/ui/LoadingSkeleton';
 import {
     TaskFormModal,
@@ -37,7 +43,6 @@ import { useTabBarHeight } from '@/components/CustomTabBar';
 import {
     doneTasks as selectDoneTasks,
     filterTasks,
-    getDigest,
     getTaskCounts,
     groupTasksByDue,
     sortTasks,
@@ -46,7 +51,9 @@ import {
 const generateId = () => Math.random().toString(36).substr(2, 9);
 
 /** Page gutter, matching the calendar and schedule tabs. */
-const GUTTER = 14;
+const GUTTER = 12;
+/** How far Fin's focus card overlaps the band's bottom edge. */
+const FOCUS_DOCK = 38;
 
 const SORT_OPTIONS: { key: SortOption; label: string }[] = [
     { key: 'dueDate', label: 'Due date' },
@@ -89,6 +96,8 @@ export default function RequirementsScreen() {
     const isDark = colorScheme === 'dark';
     const theme = getTheme(isDark);
     const tints = getTints(isDark);
+    const brand = getBrand(isDark);
+    const insets = useSafeAreaInsets();
     const tabBarHeight = useTabBarHeight();
 
     const { selectedYear: activeYearId, selectedSemester: activeSemId } = useSemesterContext();
@@ -111,6 +120,16 @@ export default function RequirementsScreen() {
     const [actionTask, setActionTask] = useState<TaskItem | null>(null);
     const [showOverview, setShowOverview] = useState(false);
     const [showFocus, setShowFocus] = useState(false);
+    const [showPaywall, setShowPaywall] = useState(false);
+    const [isPremium, setIsPremium] = useState(SyncService.getIsPremium());
+
+    // The app bar sits on the band, so its icons go light while focused.
+    useFocusEffect(
+        useCallback(() => {
+            setStatusBarStyle('light', true);
+            return () => setStatusBarStyle(isDark ? 'light' : 'dark', true);
+        }, [isDark]),
+    );
 
     /**
      * The focus timer lives on the screen, not in its sheet. Mounted inside the
@@ -155,6 +174,7 @@ export default function RequirementsScreen() {
 
         setData(loaded);
         setNow(Date.now());
+        setIsPremium(SyncService.getIsPremium());
     }, []);
 
     useFocusEffect(
@@ -163,8 +183,10 @@ export default function RequirementsScreen() {
         }, [loadLocalData]),
     );
 
+    const focused = useFocusedRef();
     useEffect(() => {
-        const unsubData = SyncService.subscribeDataChange(() => loadLocalData());
+        // Off screen, skip the reload; focus reloads anyway (see useFocusedRef).
+        const unsubData = SyncService.subscribeDataChange(() => { if (focused.current) loadLocalData(); });
         const unsubState = SyncService.subscribe(state => setSyncStatus(state === 'conflict' ? 'offline' : state));
         return () => {
             unsubData();
@@ -208,7 +230,6 @@ export default function RequirementsScreen() {
     }, [subjects]);
 
     const counts = useMemo(() => getTaskCounts(allTasks, now), [allTasks, now]);
-    const digest = useMemo(() => getDigest(counts), [counts]);
 
     const visibleTasks = useMemo(
         () => sortTasks(filterTasks(allTasks, { query, subjectId: subjectFilter, status: statusFilter }, now), sort),
@@ -450,23 +471,14 @@ export default function RequirementsScreen() {
 
     // ── Shared styles ─────────────────────────────────────────────────────────
 
-    const iconButton = {
-        width: 34,
-        height: 34,
+    const trackFill = isDark ? theme.surfaceSecondary : '#eceef6';
+    const circleButton = {
+        width: 40,
+        height: 40,
         borderRadius: Radius.full,
         alignItems: 'center' as const,
         justifyContent: 'center' as const,
-        backgroundColor: isDark ? theme.surfaceSecondary : '#f1f5f9',
     };
-
-    const barStyle = {
-        backgroundColor: theme.surface,
-        borderBottomWidth: 1,
-        borderBottomColor: isDark ? theme.cardBorder : '#f1f5f9',
-    };
-
-    const digestTint =
-        digest.tone === 'danger' ? tints.danger : digest.tone === 'warning' ? tints.tasks : tints.attendance;
 
     if (!data) {
         return (
@@ -477,47 +489,47 @@ export default function RequirementsScreen() {
     }
 
     const hasTerms = data.years.length > 0;
+    const hasSubjects = subjects.length > 0;
     const nothingToShow = groups.length === 0 && done.length === 0;
 
     // ── Render ────────────────────────────────────────────────────────────────
 
     return (
-        <SafeAreaView edges={['top', 'left', 'right']} style={{ flex: 1, backgroundColor: theme.background }}>
-            {/* ── App bar ─────────────────────────────────────────────────── */}
-            <View style={{ flexDirection: 'row', alignItems: 'center', paddingHorizontal: GUTTER, paddingTop: 6, paddingBottom: 8, zIndex: 20, ...barStyle }}>
-                <View
-                    style={{
-                        width: 34,
-                        height: 34,
-                        borderRadius: 17,
-                        marginRight: 10,
-                        alignItems: 'center',
-                        justifyContent: 'center',
-                        backgroundColor: tints.tasks.fill,
-                        borderWidth: 1,
-                        borderColor: tints.tasks.line,
-                    }}
-                >
-                    <Ionicons name="checkbox" size={17} color={tints.tasks.ink} />
-                </View>
+        <SafeAreaView edges={['left', 'right']} style={{ flex: 1, backgroundColor: theme.background }}>
+            {/* ══ App bar, on the band ══════════════════════════════════════════
+                   Same anatomy as every other tab: the title, the term switcher
+                   as its subtitle, then the actions. */}
+            <View style={{ backgroundColor: brand.heroFrom, paddingTop: insets.top, zIndex: 10 }}>
+                <View style={{ flexDirection: 'row', alignItems: 'center', paddingHorizontal: GUTTER, paddingTop: 6, paddingBottom: 6, gap: 8 }}>
+                    <View style={{ flex: 1, minWidth: 0 }}>
+                        <Text accessibilityRole="header" numberOfLines={1} style={{ fontFamily: 'Nunito_900Black', fontSize: 20, color: brand.onHero, letterSpacing: -0.4 }}>
+                            Tasks
+                        </Text>
+                        <Tabs
+                            years={data.years}
+                            activeYearId={activeYearId}
+                            activeSemId={activeSemId}
+                            renderTrigger={(open, label) => (
+                                <TouchableOpacity
+                                    onPress={open}
+                                    activeOpacity={0.75}
+                                    accessibilityRole="button"
+                                    accessibilityLabel={`Active term: ${label}. Tap to switch term.`}
+                                    hitSlop={{ top: 6, bottom: 6, left: 6, right: 10 }}
+                                    style={{ alignSelf: 'flex-start', maxWidth: '100%', flexDirection: 'row', alignItems: 'center', paddingVertical: 2, paddingRight: 4 }}
+                                >
+                                    <Text numberOfLines={1} style={{ flexShrink: 1, fontFamily: 'Nunito_700Bold', fontSize: 12, color: brand.onHeroMuted }}>{label}</Text>
+                                    <Ionicons name="chevron-down" size={12} color={brand.onHeroMuted} style={{ marginLeft: 3, flexShrink: 0 }} />
+                                </TouchableOpacity>
+                            )}
+                        />
+                    </View>
 
-                <View style={{ flex: 1, marginRight: 8 }}>
-                    <Text style={{ fontFamily: 'Nunito_800ExtraBold', fontSize: 17, color: theme.text }}>Tasks</Text>
-                    <Tabs years={data.years} activeYearId={activeYearId} activeSemId={activeSemId} compact />
-                </View>
-
-                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-                    {syncStatus === 'syncing' && <Ionicons name="cloud-upload" size={17} color={theme.textTertiary} />}
-                    {syncStatus === 'saved' && <Ionicons name="cloud-done" size={17} color={theme.success} />}
-                    {(syncStatus === 'error' || syncStatus === 'offline') && (
-                        <Ionicons name="cloud-offline" size={17} color={theme.textTertiary} />
-                    )}
-
-                    {/* Only while a session is running. Idle, this would just
-                        duplicate the focus bar sitting at the top of the list;
-                        running, it is the one place the countdown stays visible
-                        after that bar has scrolled away. */}
-                    {timer.isRunning && (
+                    {/* While a session runs this is the one place its countdown
+                        stays visible after the focus card has scrolled away, so
+                        it takes the Pro badge's slot rather than adding a sixth
+                        control to the bar. */}
+                    {timer.isRunning ? (
                         <TouchableOpacity
                             onPress={() => {
                                 triggerHaptic('light');
@@ -526,93 +538,149 @@ export default function RequirementsScreen() {
                             activeOpacity={0.8}
                             accessibilityRole="button"
                             accessibilityLabel={`Focus session running, ${formatTimer(timer.timeLeft)} left. Open Fin's Focus Station.`}
-                            style={{
-                                height: 34,
-                                paddingHorizontal: 10,
-                                borderRadius: Radius.full,
-                                flexDirection: 'row',
-                                alignItems: 'center',
-                                justifyContent: 'center',
-                                backgroundColor: tints.schedule.fill,
-                                borderWidth: 1,
-                                borderColor: tints.schedule.line,
-                            }}
+                            style={{ height: 30, paddingHorizontal: 10, borderRadius: Radius.full, flexDirection: 'row', alignItems: 'center', gap: 4, backgroundColor: brand.well, borderWidth: 1, borderColor: brand.wellLine }}
                         >
-                            <Ionicons name="flame" size={15} color={tints.schedule.ink} />
-                            <Text
-                                allowFontScaling={false}
-                                style={{ fontFamily: 'Nunito_800ExtraBold', fontSize: 12, color: tints.schedule.ink, marginLeft: 4 }}
-                            >
+                            <Ionicons name="flame" size={14} color={brand.onHero} />
+                            <Text allowFontScaling={false} style={{ fontFamily: 'Nunito_800ExtraBold', fontSize: 12, color: brand.onHero }}>
                                 {formatTimer(timer.timeLeft)}
                             </Text>
                         </TouchableOpacity>
+                    ) : isPremium ? (
+                        <View style={{ paddingHorizontal: 8, height: 24, borderRadius: 999, justifyContent: 'center', backgroundColor: brand.well, borderWidth: 1, borderColor: brand.wellLine }}>
+                            <Text style={{ fontSize: 9.5, fontFamily: 'Nunito_800ExtraBold', color: brand.onHero, letterSpacing: 0.4 }}>PRO</Text>
+                        </View>
+                    ) : (
+                        <TouchableOpacity
+                            onPress={() => setShowPaywall(true)}
+                            accessibilityRole="button"
+                            accessibilityLabel="Upgrade to FinScholar Pro"
+                            style={{ backgroundColor: '#ffffff', paddingHorizontal: 10, height: 27, borderRadius: Radius.full, flexDirection: 'row', alignItems: 'center', gap: 3.5 }}
+                        >
+                            <Ionicons name="diamond" size={9} color={brand.heroTo} />
+                            <Text style={{ fontSize: 9.5, fontFamily: 'Nunito_800ExtraBold', color: brand.heroTo }}>GET PRO</Text>
+                        </TouchableOpacity>
                     )}
+
+                    <View accessible accessibilityLabel={syncStatus === 'syncing' ? 'Syncing' : syncStatus === 'saved' ? 'Synced' : 'Offline'} style={{ width: 22, alignItems: 'center' }}>
+                        {syncStatus === 'syncing' && <Ionicons name="cloud-upload" size={18} color={brand.onHeroMuted} />}
+                        {syncStatus === 'saved' && <Ionicons name="cloud-done" size={18} color={brand.onHero} />}
+                        {(syncStatus === 'offline' || syncStatus === 'error') && <Ionicons name="cloud-offline" size={18} color={brand.onHeroMuted} />}
+                    </View>
 
                     <TouchableOpacity
                         onPress={() => router.push('/(tabs)/profile')}
-                        activeOpacity={0.8}
                         accessibilityRole="button"
                         accessibilityLabel="Settings"
-                        style={iconButton}
+                        style={{ width: 38, height: 38, borderRadius: 19, alignItems: 'center', justifyContent: 'center', backgroundColor: brand.well, borderWidth: 1, borderColor: brand.wellLine }}
                     >
-                        <Ionicons name="settings-outline" size={17} color={isDark ? '#cbd5e1' : '#475569'} />
+                        <Ionicons name="settings-outline" size={18} color={brand.onHero} />
                     </TouchableOpacity>
+
+                    {/* Add lives here rather than on a floating button: the app bar
+                        is pinned, so it is reachable at any scroll position, which
+                        was the only reason the FAB existed. It keeps the tour anchor. */}
+                    <SpotlightTarget id={SPOTLIGHT_IDS.tasksAdd}>
+                        <TouchableOpacity
+                            onPress={openAddTask}
+                            activeOpacity={0.8}
+                            accessibilityRole="button"
+                            accessibilityLabel="Add a task"
+                            style={{ width: 38, height: 38, borderRadius: 19, alignItems: 'center', justifyContent: 'center', backgroundColor: '#ffffff' }}
+                        >
+                            <Ionicons name="add" size={22} color={brand.heroTo} />
+                        </TouchableOpacity>
+                    </SpotlightTarget>
                 </View>
             </View>
 
             {!hasTerms ? (
-                <FinEmpty
-                    theme={theme}
-                    sprite={require('../../assets/images/sleeping.png')}
-                    title="No academic terms yet"
-                    body="Tasks belong to a subject inside a term. Set one up and Fin will start keeping track."
-                    actionLabel="Set up a term"
-                    onAction={() => router.push('/academic-manager')}
-                    isDark={isDark}
-                />
+                <ScrollView contentContainerStyle={{ padding: GUTTER, paddingTop: 24, paddingBottom: tabBarHeight + 24 }}>
+                    <FinEmpty
+                        theme={theme}
+                        tint={tints.schedule}
+                        pose="rest"
+                        title="No academic terms yet"
+                        body="Tasks belong to a subject inside a term. Set one up and Fin will start keeping track."
+                        actionLabel="Set up a term"
+                        onAction={() => router.push('/academic-manager')}
+                    />
+                </ScrollView>
             ) : (
-                <>
-                    {/* ── Digest + controls ────────────────────────────────── */}
-                    <View style={{ paddingHorizontal: GUTTER, paddingVertical: 8, ...barStyle }}>
+                <ScrollView
+                    style={{ flex: 1 }}
+                    // Band, focus card, then the pinned filter strip. The focus
+                    // slot is always a View (empty without subjects) so this
+                    // index never shifts.
+                    stickyHeaderIndices={[2]}
+                    contentContainerStyle={{ paddingBottom: tabBarHeight + 24 }}
+                    showsVerticalScrollIndicator={false}
+                    keyboardShouldPersistTaps="handled"
+                    refreshControl={
+                        <RefreshControl refreshing={refreshing} onRefresh={handleRefresh} tintColor={brand.onHero} progressBackgroundColor={brand.heroFrom} />
+                    }
+                >
+                    {/* ── Band: the scoreboard ─────────────────────────────── */}
+                    <BandSurface
+                        isDark={isDark}
+                        motif="none"
+                        style={{ paddingHorizontal: GUTTER, paddingTop: 4, paddingBottom: hasSubjects ? FOCUS_DOCK + 16 : 18 }}
+                    >
+                        <TaskScoreboard
+                            isDark={isDark}
+                            counts={counts}
+                            overdueFilterOn={statusFilter === 'overdue'}
+                            onToggleOverdue={() => {
+                                triggerHaptic('light');
+                                setStatusFilter(f => (f === 'overdue' ? 'all' : 'overdue'));
+                            }}
+                            onOpenOverview={() => setShowOverview(true)}
+                        />
+                    </BandSurface>
+
+                    {/* ── Fin's focus card, docked across the band's edge ──── */}
+                    <View style={{ paddingHorizontal: GUTTER, marginTop: hasSubjects ? -FOCUS_DOCK : 0 }}>
+                        {hasSubjects && <FocusBar timer={timer} onOpen={() => setShowFocus(true)} />}
+                    </View>
+
+                    {/* ── Pinned: status chips, search, filters ────────────── */}
+                    <View style={{ paddingHorizontal: GUTTER, paddingTop: 12, paddingBottom: 10, backgroundColor: theme.background }}>
                         <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-                            <TouchableOpacity
-                                onPress={() => setShowOverview(true)}
-                                activeOpacity={0.7}
-                                accessibilityRole="button"
-                                accessibilityLabel={`${digest.headline}. ${counts.completionPercent} percent done. Open the task overview.`}
-                                style={{ flex: 1, flexDirection: 'row', alignItems: 'center' }}
-                            >
-                                <View
-                                    style={{
-                                        width: 8,
-                                        height: 8,
-                                        borderRadius: 4,
-                                        marginRight: 8,
-                                        backgroundColor: digest.tone === 'neutral' ? theme.textTertiary : digestTint.solid,
-                                    }}
-                                />
-                                <Text
-                                    numberOfLines={1}
-                                    style={{
-                                        fontFamily: 'Nunito_800ExtraBold',
-                                        fontSize: 13,
-                                        color: digest.tone === 'danger' ? tints.danger.ink : theme.text,
-                                    }}
-                                >
-                                    {digest.headline}
-                                </Text>
-                                {counts.total > 0 && (
-                                    <View style={{ flex: 1, marginLeft: 10, marginRight: 6 }}>
-                                        <ProgressBar
-                                            progress={counts.completionPercent / 100}
-                                            height={3}
-                                            color={tints.attendance.solid}
-                                            animate={false}
-                                        />
-                                    </View>
-                                )}
-                                <Ionicons name="chevron-forward" size={13} color={theme.textTertiary} />
-                            </TouchableOpacity>
+                            {/* Status chips are ALWAYS visible and carry their counts,
+                                so they are both the filter and the tally. */}
+                            <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ flex: 1 }} contentContainerStyle={{ gap: 6, paddingRight: 4 }}>
+                                {STATUS_OPTIONS.map(option => {
+                                    const selected = statusFilter === option.key;
+                                    const count = statusCounts[option.key];
+                                    const isRisk = option.key === 'overdue' && count > 0;
+                                    return (
+                                        <TouchableOpacity
+                                            key={option.key}
+                                            onPress={() => setStatusFilter(option.key)}
+                                            activeOpacity={0.8}
+                                            accessibilityRole="radio"
+                                            accessibilityState={{ selected }}
+                                            accessibilityLabel={`${option.label}, ${count} ${count === 1 ? 'task' : 'tasks'}`}
+                                            style={{
+                                                flexDirection: 'row',
+                                                alignItems: 'center',
+                                                paddingHorizontal: 12,
+                                                height: 34,
+                                                borderRadius: Radius.full,
+                                                backgroundColor: selected ? theme.primary : isRisk ? tints.danger.fill : trackFill,
+                                                borderWidth: isRisk && !selected ? 1 : 0,
+                                                borderColor: tints.danger.line,
+                                            }}
+                                        >
+                                            <Text style={{ fontFamily: 'Nunito_800ExtraBold', fontSize: 12.5, color: selected ? '#ffffff' : isRisk ? tints.danger.ink : theme.textSecondary }}>
+                                                {option.label}
+                                            </Text>
+                                            <Text style={{ fontFamily: 'Nunito_800ExtraBold', fontSize: 12.5, marginLeft: 6, color: selected ? 'rgba(255,255,255,0.8)' : isRisk ? tints.danger.ink : theme.textTertiary }}>
+                                                {count}
+                                            </Text>
+                                        </TouchableOpacity>
+                                    );
+                                })}
+                            </ScrollView>
 
                             <TouchableOpacity
                                 onPress={() => {
@@ -623,9 +691,9 @@ export default function RequirementsScreen() {
                                 accessibilityRole="button"
                                 accessibilityLabel={showSearch ? 'Close search' : 'Search tasks'}
                                 accessibilityState={{ selected: showSearch }}
-                                style={{ ...iconButton, width: 30, height: 30, backgroundColor: showSearch ? theme.primary : iconButton.backgroundColor }}
+                                style={{ ...circleButton, backgroundColor: showSearch ? theme.primary : trackFill }}
                             >
-                                <Ionicons name="search" size={15} color={showSearch ? '#ffffff' : theme.textSecondary} />
+                                <Ionicons name="search" size={17} color={showSearch ? '#ffffff' : theme.textSecondary} />
                             </TouchableOpacity>
 
                             <TouchableOpacity
@@ -634,18 +702,9 @@ export default function RequirementsScreen() {
                                 accessibilityRole="button"
                                 accessibilityLabel={showFilters ? 'Hide filters' : 'Show filters'}
                                 accessibilityState={{ selected: showFilters }}
-                                style={{
-                                    ...iconButton,
-                                    width: 30,
-                                    height: 30,
-                                    backgroundColor: showFilters || filtersActive ? theme.primary : iconButton.backgroundColor,
-                                }}
+                                style={{ ...circleButton, backgroundColor: showFilters || filtersActive ? theme.primary : trackFill }}
                             >
-                                <Ionicons
-                                    name="options-outline"
-                                    size={15}
-                                    color={showFilters || filtersActive ? '#ffffff' : theme.textSecondary}
-                                />
+                                <Ionicons name="options-outline" size={17} color={showFilters || filtersActive ? '#ffffff' : theme.textSecondary} />
                             </TouchableOpacity>
                         </View>
 
@@ -656,14 +715,14 @@ export default function RequirementsScreen() {
                                     alignItems: 'center',
                                     marginTop: 8,
                                     paddingHorizontal: 12,
-                                    height: 36,
+                                    height: 40,
                                     borderRadius: Radius.full,
-                                    backgroundColor: theme.inputBg,
+                                    backgroundColor: theme.surface,
                                     borderWidth: 1,
-                                    borderColor: theme.inputBorder,
+                                    borderColor: theme.cardBorder,
                                 }}
                             >
-                                <Ionicons name="search" size={14} color={theme.textTertiary} />
+                                <Ionicons name="search" size={15} color={theme.textTertiary} />
                                 <TextInput
                                     autoFocus
                                     value={query}
@@ -671,14 +730,7 @@ export default function RequirementsScreen() {
                                     placeholder="Search tasks, subjects…"
                                     placeholderTextColor={theme.textTertiary}
                                     accessibilityLabel="Search tasks"
-                                    style={{
-                                        flex: 1,
-                                        marginLeft: 8,
-                                        paddingVertical: 0,
-                                        fontFamily: 'Nunito_400Regular',
-                                        fontSize: 13.5,
-                                        color: theme.text,
-                                    }}
+                                    style={{ flex: 1, marginLeft: 8, paddingVertical: 0, fontFamily: 'Nunito_600SemiBold', fontSize: 14, color: theme.text }}
                                 />
                                 {query.length > 0 && (
                                     <TouchableOpacity
@@ -687,75 +739,11 @@ export default function RequirementsScreen() {
                                         accessibilityRole="button"
                                         accessibilityLabel="Clear search"
                                     >
-                                        <Ionicons name="close-circle" size={15} color={theme.textTertiary} />
+                                        <Ionicons name="close-circle" size={16} color={theme.textTertiary} />
                                     </TouchableOpacity>
                                 )}
                             </View>
                         )}
-
-                        {/* Status chips are ALWAYS visible and carry their
-                            counts, so they are both the filter and the tally.
-                            Hiding these behind the filter icon is what made the
-                            four numbers feel buried. */}
-                        <ScrollView
-                            horizontal
-                            showsHorizontalScrollIndicator={false}
-                            contentContainerStyle={{ gap: 6, paddingRight: 8, marginTop: 8 }}
-                        >
-                            {STATUS_OPTIONS.map(option => {
-                                const selected = statusFilter === option.key;
-                                const count = statusCounts[option.key];
-                                const isRisk = option.key === 'overdue' && count > 0;
-                                return (
-                                    <TouchableOpacity
-                                        key={option.key}
-                                        onPress={() => setStatusFilter(option.key)}
-                                        activeOpacity={0.8}
-                                        accessibilityRole="radio"
-                                        accessibilityState={{ selected }}
-                                        accessibilityLabel={`${option.label}, ${count} ${count === 1 ? 'task' : 'tasks'}`}
-                                        style={{
-                                            flexDirection: 'row',
-                                            alignItems: 'center',
-                                            paddingHorizontal: 11,
-                                            height: 30,
-                                            borderRadius: Radius.full,
-                                            borderWidth: 1,
-                                            backgroundColor: selected
-                                                ? theme.primary
-                                                : isRisk
-                                                    ? tints.danger.fill
-                                                    : 'transparent',
-                                            borderColor: selected
-                                                ? theme.primary
-                                                : isRisk
-                                                    ? tints.danger.line
-                                                    : theme.cardBorder,
-                                        }}
-                                    >
-                                        <Text
-                                            style={{
-                                                fontFamily: 'Nunito_700Bold',
-                                                fontSize: 12,
-                                                color: selected ? '#ffffff' : isRisk ? tints.danger.ink : theme.textSecondary,
-                                            }}
-                                        >
-                                            {option.label}
-                                        </Text>
-                                        <Text
-                                            style={{
-                                                fontFamily: 'Nunito_800ExtraBold',
-                                                fontSize: 12,
-                                                marginLeft: 6,
-                                                color: selected ? '#ffffff' : isRisk ? tints.danger.ink : theme.textTertiary,
-                                            }}
-                                        >
-                                            {count}
-                                        </Text>
-                                    </TouchableOpacity>
-                                );
-                            })}
-                        </ScrollView>
 
                         {showFilters && (
                             <View style={{ marginTop: 8, gap: 6 }}>
@@ -783,22 +771,12 @@ export default function RequirementsScreen() {
                     </View>
 
                     {/* ── The list ─────────────────────────────────────────── */}
-                    <ScrollView
-                        style={{ flex: 1 }}
-                        contentContainerStyle={{ paddingHorizontal: GUTTER, paddingTop: 12, paddingBottom: tabBarHeight + 88 }}
-                        showsVerticalScrollIndicator={false}
-                        refreshControl={
-                            <RefreshControl refreshing={refreshing} onRefresh={handleRefresh} tintColor={theme.primary} />
-                        }
-                    >
-                        {subjects.length > 0 && <FocusBar timer={timer} onOpen={() => setShowFocus(true)} />}
-
-                        {subjects.length === 0 ? (
+                    <View style={{ paddingHorizontal: GUTTER }}>
+                        {!hasSubjects ? (
                             <FinEmpty
-                                inline
                                 theme={theme}
-                                isDark={isDark}
-                                sprite={require('../../assets/images/confused.png')}
+                                tint={tints.grades}
+                                pose="puzzled"
                                 title="No subjects in this term"
                                 body="A task hangs off a subject. Add your subjects first and they will show up here."
                                 actionLabel="Go to Grades"
@@ -806,14 +784,9 @@ export default function RequirementsScreen() {
                             />
                         ) : nothingToShow ? (
                             <FinEmpty
-                                inline
                                 theme={theme}
-                                isDark={isDark}
-                                sprite={
-                                    allTasks.length === 0
-                                        ? require('../../assets/images/sleeping.png')
-                                        : require('../../assets/images/confused.png')
-                                }
+                                tint={allTasks.length === 0 ? tints.tasks : tints.schedule}
+                                pose={allTasks.length === 0 ? 'point' : 'puzzled'}
                                 title={allTasks.length === 0 ? 'No tasks yet' : 'Nothing matches'}
                                 body={
                                     allTasks.length === 0
@@ -838,7 +811,8 @@ export default function RequirementsScreen() {
                                         style={{
                                             flexDirection: 'row',
                                             alignItems: 'center',
-                                            padding: 14,
+                                            gap: 12,
+                                            padding: 12,
                                             borderRadius: Radius.xl,
                                             backgroundColor: tints.attendance.fill,
                                             borderWidth: 1,
@@ -846,12 +820,8 @@ export default function RequirementsScreen() {
                                             marginBottom: 14,
                                         }}
                                     >
-                                        <Image
-                                            source={require('../../assets/images/happy.png')}
-                                            style={{ width: 46, height: 46, marginRight: 10 }}
-                                            resizeMode="contain"
-                                        />
-                                        <Text style={{ flex: 1, fontFamily: 'Nunito_700Bold', fontSize: 13, color: tints.attendance.ink }}>
+                                        <FinPose pose="cheer" height={52} />
+                                        <Text style={{ flex: 1, fontFamily: 'Nunito_800ExtraBold', fontSize: 13.5, color: tints.attendance.ink }}>
                                             All caught up — nothing left to do in this term.
                                         </Text>
                                     </View>
@@ -896,18 +866,9 @@ export default function RequirementsScreen() {
                                             accessibilityLabel={`Done, ${done.length} ${done.length === 1 ? 'task' : 'tasks'}`}
                                             style={{ flexDirection: 'row', alignItems: 'center', paddingVertical: 4, marginBottom: 8 }}
                                         >
-                                            <Ionicons
-                                                name={showDone ? 'chevron-down' : 'chevron-forward'}
-                                                size={14}
-                                                color={theme.textTertiary}
-                                                style={{ marginRight: 5 }}
-                                            />
-                                            <Text style={{ fontFamily: 'Nunito_800ExtraBold', fontSize: 13, color: theme.textSecondary }}>
-                                                Done
-                                            </Text>
-                                            <Text style={{ fontFamily: 'Nunito_700Bold', fontSize: 12, color: theme.textTertiary, marginLeft: 7 }}>
-                                                {done.length}
-                                            </Text>
+                                            <Ionicons name={showDone ? 'chevron-down' : 'chevron-forward'} size={14} color={theme.textTertiary} style={{ marginRight: 5 }} />
+                                            <Text style={{ fontFamily: 'Nunito_800ExtraBold', fontSize: 13.5, color: theme.textSecondary }}>Done</Text>
+                                            <Text style={{ fontFamily: 'Nunito_700Bold', fontSize: 12, color: theme.textTertiary, marginLeft: 7 }}>{done.length}</Text>
                                         </TouchableOpacity>
 
                                         {showDone && (
@@ -930,33 +891,8 @@ export default function RequirementsScreen() {
                                 )}
                             </>
                         )}
-                    </ScrollView>
-
-                    {/* ── Add ──────────────────────────────────────────────── */}
-                    <SpotlightTarget
-                        id={SPOTLIGHT_IDS.tasksAdd}
-                        style={{ position: 'absolute', right: 16, bottom: tabBarHeight + 12 }}
-                    >
-                        <TouchableOpacity
-                            onPress={openAddTask}
-                            activeOpacity={0.85}
-                            accessibilityRole="button"
-                            accessibilityLabel="Add a task"
-                            style={{
-                                width: 54,
-                                height: 54,
-                                borderRadius: Radius.full,
-                                alignItems: 'center',
-                                justifyContent: 'center',
-                                backgroundColor: theme.primary,
-                                borderBottomWidth: 3,
-                                borderBottomColor: isDark ? '#5b62c9' : '#3730a3',
-                            }}
-                        >
-                            <Ionicons name="add" size={27} color="#ffffff" />
-                        </TouchableOpacity>
-                    </SpotlightTarget>
-                </>
+                    </View>
+                </ScrollView>
             )}
 
             {/* ── Sheets ───────────────────────────────────────────────────── */}
@@ -1004,6 +940,8 @@ export default function RequirementsScreen() {
             />
 
             <FocusSheet visible={showFocus} onClose={() => setShowFocus(false)} timer={timer} />
+
+            <PremiumPaywallModal visible={showPaywall} onClose={() => setShowPaywall(false)} />
         </SafeAreaView>
     );
 }
@@ -1072,79 +1010,64 @@ function ListCard({
 }
 
 /**
- * Every empty state on this tab, with Fin in it. The screen previously had
- * three differently-styled empties plus two placeholder cards for sections that
- * simply had nothing in them.
+ * Every empty state on this tab: a card with on-model Fin on a tinted plate,
+ * the same shape as Schedule's empty week. It used the older `confused` /
+ * `sleeping` art floating on the bare page, which is the differently drawn Fin
+ * with question marks baked in — the sticker look the rest of the app left
+ * behind. Poses come from `FinPose`, so new art drops in by name.
  */
 function FinEmpty({
-    sprite,
+    pose,
+    tint,
     title,
     body,
     actionLabel,
     onAction,
     theme,
-    isDark,
-    inline,
 }: {
-    sprite: any;
+    pose: FinPoseName;
+    tint: { fill: string; line: string };
     title: string;
     body: string;
     actionLabel?: string;
     onAction?: () => void;
     theme: ReturnType<typeof getTheme>;
-    isDark: boolean;
-    inline?: boolean;
 }) {
     return (
-        <View
-            style={{
-                flex: inline ? undefined : 1,
-                alignItems: 'center',
-                justifyContent: 'center',
-                paddingHorizontal: 28,
-                paddingVertical: inline ? 34 : 0,
-            }}
-        >
-            <Image source={sprite} style={{ width: 116, height: 116, marginBottom: 6 }} resizeMode="contain" />
-            <Text style={{ fontFamily: 'Nunito_900Black', fontSize: 17, color: theme.text, textAlign: 'center' }}>
-                {title}
-            </Text>
-            <Text
-                style={{
-                    fontFamily: 'Nunito_400Regular',
-                    fontSize: 13,
-                    lineHeight: 19,
-                    color: theme.textTertiary,
-                    textAlign: 'center',
-                    marginTop: 6,
-                }}
-            >
-                {body}
-            </Text>
-            {actionLabel && onAction && (
-                <TouchableOpacity
-                    onPress={onAction}
-                    activeOpacity={0.85}
-                    accessibilityRole="button"
-                    accessibilityLabel={actionLabel}
-                    style={{
-                        flexDirection: 'row',
-                        alignItems: 'center',
-                        marginTop: 18,
-                        paddingHorizontal: 20,
-                        paddingVertical: 11,
-                        borderRadius: Radius.full,
-                        backgroundColor: theme.primary,
-                        borderBottomWidth: 2,
-                        borderBottomColor: isDark ? '#5b62c9' : '#3730a3',
-                    }}
-                >
-                    <Text style={{ fontFamily: 'Nunito_800ExtraBold', fontSize: 13.5, color: '#ffffff' }}>
-                        {actionLabel}
-                    </Text>
-                </TouchableOpacity>
-            )}
-        </View>
+        <Card radius={Radius['2xl']} padding={0} style={{ overflow: 'hidden', marginTop: 4 }}>
+            <View style={{ alignItems: 'center', paddingTop: 18, paddingBottom: 12, backgroundColor: tint.fill, borderBottomWidth: 1, borderBottomColor: tint.line }}>
+                <FinPose pose={pose} height={112} />
+            </View>
+            <View style={{ padding: 16, alignItems: 'center' }}>
+                <Text style={{ fontFamily: 'Nunito_900Black', fontSize: 17, color: theme.text, textAlign: 'center' }}>
+                    {title}
+                </Text>
+                <Text style={{ fontFamily: 'Nunito_600SemiBold', fontSize: 13, lineHeight: 19, color: theme.textSecondary, textAlign: 'center', marginTop: 4, maxWidth: 300 }}>
+                    {body}
+                </Text>
+                {actionLabel && onAction && (
+                    <TouchableOpacity
+                        onPress={onAction}
+                        activeOpacity={0.85}
+                        accessibilityRole="button"
+                        accessibilityLabel={actionLabel}
+                        style={{
+                            alignSelf: 'stretch',
+                            marginTop: 14,
+                            height: 46,
+                            borderRadius: Radius.xl,
+                            alignItems: 'center',
+                            justifyContent: 'center',
+                            backgroundColor: theme.primary,
+                            borderBottomWidth: 3,
+                            borderBottomColor: theme.primaryDark,
+                        }}
+                    >
+                        <Text style={{ fontFamily: 'Nunito_900Black', fontSize: 14.5, color: '#ffffff' }}>{actionLabel}</Text>
+                    </TouchableOpacity>
+                )}
+            </View>
+        </Card>
     );
 }
 

@@ -1,25 +1,31 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { View, Text, TouchableOpacity, TextInput, ScrollView } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import { useColorScheme } from 'nativewind';
 import { router, useFocusEffect } from 'expo-router';
+import { setStatusBarStyle } from 'expo-status-bar';
+import { useFocusedRef } from '@/components/useFocusedRef';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 
 import { SyncService } from '@/services/SyncService';
 import Tabs from '@/components/ledger/Tabs';
 import MonthGrid from '@/components/calendar/MonthGrid';
-import MonthStrip from '@/components/calendar/MonthStrip';
 import DayPanel from '@/components/calendar/DayPanel';
 import AgendaList, { AgendaEmpty } from '@/components/calendar/AgendaList';
+import CalendarBand from '@/components/calendar/CalendarBand';
+import ComingUp from '@/components/calendar/ComingUp';
 import EventSheet, { type EventDraft } from '@/components/calendar/EventSheet';
 import TermSheet from '@/components/calendar/TermSheet';
 import CalendarImportModal from '@/components/calendar/CalendarImportModal';
 import { getEventLabel, getEventTint } from '@/components/calendar/calendarTheme';
+import BandSurface from '@/components/dashboard/BandSurface';
+import PremiumPaywallModal from '@/components/PremiumPaywallModal';
+import KeyboardSheet from '@/components/ui/KeyboardSheet';
+import Card from '@/components/ui/Card';
 import { AlertService } from '@/components/CustomAlert';
 import { useSemesterContext } from '@/components/SemesterContext';
-import { getTheme, getTints, Radius } from '@/constants/Theme';
-import ProgressBar from '@/components/ui/ProgressBar';
+import { getBrand, getTheme, getTints, Radius } from '@/constants/Theme';
 import { ListSkeleton } from '@/components/ui/LoadingSkeleton';
 import SpotlightTarget from '@/components/spotlight/SpotlightTarget';
 import { useScreenTour } from '@/components/spotlight/useScreenTour';
@@ -29,8 +35,10 @@ import {
     EVENT_TYPE_ORDER,
     addMonths,
     collectCalendarItems,
+    comingUpItems,
     filterItems,
-    formatDateKeyLong,
+    formatDateKeyShort,
+    getCalendarFocus,
     getClassesForDate,
     getTermProgress,
     groupByDateKey,
@@ -45,7 +53,9 @@ import {
 const generateId = () => Math.random().toString(36).substr(2, 9);
 
 /** Page gutter. Matches the schedule tab so the two calendars line up. */
-const GUTTER = 14;
+const GUTTER = 12;
+/** Cards shown in the "Coming up" row before "See all". */
+const COMING_UP_LIMIT = 8;
 
 type ViewMode = 'month' | 'agenda';
 type AgendaRange = 'upcoming' | 'past';
@@ -53,35 +63,43 @@ type AgendaRange = 'upcoming' | 'past';
 /**
  * The calendar tab.
  *
- * Rebuilt around one idea: **a day is not just its milestones.** The old screen
- * only knew about `sem.milestones`, so tapping October 14 could not tell a
- * student that they had three classes and a lab report due — that lived on two
- * other tabs. It now reads classes and task deadlines out of the same ledger
- * and merges all three into one dated stream (`utils/calendarModel.ts`).
+ * Rebuilt around one idea: **a day is not just its milestones.** It reads
+ * classes and task deadlines out of the same ledger as the school's dates and
+ * merges all three into one dated stream (`utils/calendarModel.ts`).
  *
- * Structurally: two fixed bands of chrome — an app bar and one control bar that
- * carries the view switch, search, filters and the term strip — then the body.
- * The original screen stacked a header, a full-width term selector, an import
- * banner and a term-dates card before the calendar even started, roughly 260pt
- * of chrome.
+ * ## Layout
  *
- * **The month body is one scrolling page**: month header, grid and the selected
- * day's timeline share a single `ScrollView`. It was first a fixed column with
- * the grid pinned above a separately-scrolling panel, and on a real phone that
- * stranded the day's content behind the floating tab bar with nowhere to scroll
- * to. Nothing inside that page may own a nested vertical scroll.
+ * The same anatomy as Schedule — app bar pinned on the brand azure, a band
+ * that scrolls away, then a pinned view switch over the page — but the band is
+ * deliberately short and *useful*: instead of a headline card it carries the
+ * selected week as seven tappable dates and the term's progress
+ * (`CalendarBand`). The month is the subject of this tab, so the band gives up
+ * the screen to it. Its rounded bottom corners are the calendar's own band
+ * shape (dome on Home, slant on Grades, flat on Study).
+ *
+ * Below the switch, Month shows "Coming up" (`ComingUp`), the month card and
+ * the selected day; Agenda shows the date-grouped list. Both render into the
+ * one `ScrollView`, so nothing inside may own a nested vertical scroll — a
+ * separately scrolling panel once stranded the day's content behind the
+ * floating tab bar.
+ *
+ * There is no floating action button: the app-bar + opens an add/scan/term
+ * sheet (as on Schedule), and the day header has its own one-tap Add.
  */
 export default function CalendarScreen() {
     const { colorScheme } = useColorScheme();
     const isDark = colorScheme === 'dark';
     const theme = getTheme(isDark);
     const tints = getTints(isDark);
+    const brand = getBrand(isDark);
+    const insets = useSafeAreaInsets();
     const tabBarHeight = useTabBarHeight();
 
     const { selectedYear: activeYearId, selectedSemester: activeSemId, setYearAndSemester } = useSemesterContext();
 
     const [data, setData] = useState<any>(null);
     const [syncStatus, setSyncStatus] = useState<'syncing' | 'saved' | 'error' | 'offline'>('offline');
+    const [isPremium, setIsPremium] = useState(SyncService.getIsPremium());
 
     // `today` is state, not a fresh `new Date()` per render: every relative
     // label and the "is this cell today" test has to agree within one paint,
@@ -96,8 +114,6 @@ export default function CalendarScreen() {
 
     const [viewMode, setViewMode] = useState<ViewMode>('month');
     const [agendaRange, setAgendaRange] = useState<AgendaRange>('upcoming');
-    /** Measured height of the month page's viewport, for sizing the grid. */
-    const [viewportHeight, setViewportHeight] = useState(0);
 
     const [showSearch, setShowSearch] = useState(false);
     const [query, setQuery] = useState('');
@@ -110,12 +126,22 @@ export default function CalendarScreen() {
     const [selectMode, setSelectMode] = useState(false);
     const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
 
+    const [showActions, setShowActions] = useState(false);
+    const [showPaywall, setShowPaywall] = useState(false);
     const [showImport, setShowImport] = useState(false);
     const [showTermSheet, setShowTermSheet] = useState(false);
     const [eventSheet, setEventSheet] = useState<{ open: boolean; editing: CalendarItem | null }>({
         open: false,
         editing: null,
     });
+
+    // The app bar sits on the band, so its icons go light while focused.
+    useFocusEffect(
+        useCallback(() => {
+            setStatusBarStyle('light', true);
+            return () => setStatusBarStyle(isDark ? 'light' : 'dark', true);
+        }, [isDark]),
+    );
 
     // ── Data ──────────────────────────────────────────────────────────────────
 
@@ -143,6 +169,7 @@ export default function CalendarScreen() {
 
         setData(loaded);
         setToday(new Date());
+        setIsPremium(SyncService.getIsPremium());
     }, []);
 
     useFocusEffect(
@@ -151,8 +178,10 @@ export default function CalendarScreen() {
         }, [loadLocalData]),
     );
 
+    const focused = useFocusedRef();
     useEffect(() => {
-        const unsubData = SyncService.subscribeDataChange(() => loadLocalData());
+        // Off screen, skip the reload; focus reloads anyway (see useFocusedRef).
+        const unsubData = SyncService.subscribeDataChange(() => { if (focused.current) loadLocalData(); });
         const unsubState = SyncService.subscribe(state => {
             setSyncStatus(state === 'conflict' ? 'offline' : state);
         });
@@ -200,6 +229,9 @@ export default function CalendarScreen() {
 
     const termProgress = useMemo(() => getTermProgress(currentSem, today), [currentSem, today]);
 
+    const comingUp = useMemo(() => comingUpItems(visibleItems, today, COMING_UP_LIMIT), [visibleItems, today]);
+    const focus = useMemo(() => getCalendarFocus(visibleItems, today), [visibleItems, today]);
+
     const selectedItems = itemsByDate[selectedKey] || [];
     const selectedClasses = useMemo(() => {
         const date = parseDateKey(selectedKey);
@@ -214,16 +246,6 @@ export default function CalendarScreen() {
 
     const termLabel = currentYear && currentSem ? `${currentYear.name} · ${currentSem.name}` : 'this term';
     const filtersActive = activeTypes.length > 0 || scope === 'term' || !showTasks || !showClasses;
-
-    /**
-     * How much of the page the lattice gets.
-     *
-     * ~72% of the viewport minus the month header and pill strip, so the grid
-     * fills the first screen — a month view should be the page, not a widget —
-     * while the day's header and first row stay just visible underneath,
-     * showing there is more to scroll to.
-     */
-    const gridHeight = viewportHeight > 0 ? Math.max(280, viewportHeight * 0.72 - 92) : undefined;
 
     /**
      * Memoised so the sheet's "reset the form when it opens" effect does not
@@ -289,9 +311,7 @@ export default function CalendarScreen() {
 
         saveAndSync(nd);
         setEventSheet({ open: false, editing: null });
-        setSelectedKey(form.dateKey);
-        const picked = parseDateKey(form.dateKey);
-        if (picked) setMonthAnchor(new Date(picked.getFullYear(), picked.getMonth(), 1));
+        selectDate(form.dateKey);
     };
 
     const deleteEvents = (targets: CalendarItem[]) => {
@@ -373,14 +393,17 @@ export default function CalendarScreen() {
         setSelectedKey(toDateKey(now));
     };
 
-    const selectDate = (dateKey: string) => {
+    /** Selects a day and keeps the month card on it (the band's week follows on its own). */
+    const selectDate = useCallback((dateKey: string) => {
         setSelectedKey(dateKey);
         const date = parseDateKey(dateKey);
-        // Tapping a borrowed day from the next or previous month follows it.
-        if (date && (date.getMonth() !== monthAnchor.getMonth() || date.getFullYear() !== monthAnchor.getFullYear())) {
-            setMonthAnchor(new Date(date.getFullYear(), date.getMonth(), 1));
-        }
-    };
+        if (!date) return;
+        setMonthAnchor(m =>
+            date.getMonth() !== m.getMonth() || date.getFullYear() !== m.getFullYear()
+                ? new Date(date.getFullYear(), date.getMonth(), 1)
+                : m,
+        );
+    }, []);
 
     const openTask = (item: CalendarItem) => {
         if (item.yearId && item.semId && !item.isCurrentTerm) setYearAndSemester(item.yearId, item.semId);
@@ -388,6 +411,13 @@ export default function CalendarScreen() {
     };
 
     const openSchedule = () => router.push('/(tabs)/schedule');
+
+    const openAddEvent = () => setEventSheet({ open: true, editing: null });
+    const openTermSheet = useCallback(() => setShowTermSheet(true), []);
+    const openComingUpItem = useCallback((item: CalendarItem) => {
+        setViewMode('month');
+        selectDate(item.dateKey);
+    }, [selectDate]);
 
     const toggleType = (type: EventTypeKey) => {
         setActiveTypes(prev => (prev.includes(type) ? prev.filter(t => t !== type) : [...prev, type]));
@@ -402,23 +432,6 @@ export default function CalendarScreen() {
         });
     };
 
-    // ── Shared styles ─────────────────────────────────────────────────────────
-
-    const iconButton = {
-        width: 34,
-        height: 34,
-        borderRadius: Radius.full,
-        alignItems: 'center' as const,
-        justifyContent: 'center' as const,
-        backgroundColor: isDark ? theme.surfaceSecondary : '#f1f5f9',
-    };
-
-    const barStyle = {
-        backgroundColor: theme.surface,
-        borderBottomWidth: 1,
-        borderBottomColor: isDark ? theme.cardBorder : '#f1f5f9',
-    };
-
     if (!data) {
         return (
             <SafeAreaView style={{ flex: 1, backgroundColor: theme.background }}>
@@ -428,84 +441,157 @@ export default function CalendarScreen() {
     }
 
     const hasTerms = data.years.length > 0;
+    const ready = hasTerms && !!activeSemId && !!currentSem;
+    const showingToday =
+        monthAnchor.getMonth() === today.getMonth() &&
+        monthAnchor.getFullYear() === today.getFullYear() &&
+        selectedKey === toDateKey(today);
+
+    const startKey = termProgress.startKey;
+    const endKey = termProgress.endKey;
+    const rangeLabel = startKey && endKey ? `${formatDateKeyShort(startKey)} – ${formatDateKeyShort(endKey)}` : '';
+
+    const circleButton = {
+        width: 36,
+        height: 36,
+        borderRadius: Radius.full,
+        alignItems: 'center' as const,
+        justifyContent: 'center' as const,
+    };
+    const trackFill = isDark ? theme.surfaceSecondary : '#eceef6';
 
     // ── Render ────────────────────────────────────────────────────────────────
 
     return (
-        <SafeAreaView edges={['top', 'left', 'right']} style={{ flex: 1, backgroundColor: theme.background }}>
-            {/* ── App bar ─────────────────────────────────────────────────── */}
-            <View style={{ flexDirection: 'row', alignItems: 'center', paddingHorizontal: GUTTER, paddingTop: 6, paddingBottom: 8, zIndex: 20, ...barStyle }}>
-                <View
-                    style={{
-                        width: 34,
-                        height: 34,
-                        borderRadius: 17,
-                        marginRight: 10,
-                        alignItems: 'center',
-                        justifyContent: 'center',
-                        backgroundColor: tints.schedule.fill,
-                        borderWidth: 1,
-                        borderColor: tints.schedule.line,
-                    }}
-                >
-                    <Ionicons name="calendar" size={17} color={tints.schedule.ink} />
-                </View>
+        <SafeAreaView edges={['left', 'right']} style={{ flex: 1, backgroundColor: theme.background }}>
+            {/* ══ App bar, on the band ══════════════════════════════════════════
+                   Same anatomy as Schedule, Grades and Home: the title, the term
+                   switcher as its subtitle, then the actions. */}
+            <View style={{ backgroundColor: brand.heroFrom, paddingTop: insets.top, zIndex: 10 }}>
+                <View style={{ flexDirection: 'row', alignItems: 'center', paddingHorizontal: GUTTER, paddingTop: 6, paddingBottom: 6, gap: 8 }}>
+                    <View style={{ flex: 1, minWidth: 0 }}>
+                        <Text accessibilityRole="header" numberOfLines={1} style={{ fontFamily: 'Nunito_900Black', fontSize: 20, color: brand.onHero, letterSpacing: -0.4 }}>
+                            Calendar
+                        </Text>
+                        <Tabs
+                            years={data.years}
+                            activeYearId={activeYearId}
+                            activeSemId={activeSemId}
+                            renderTrigger={(open, label) => (
+                                <TouchableOpacity
+                                    onPress={open}
+                                    activeOpacity={0.75}
+                                    accessibilityRole="button"
+                                    accessibilityLabel={`Active term: ${label}. Tap to switch term.`}
+                                    hitSlop={{ top: 6, bottom: 6, left: 6, right: 10 }}
+                                    style={{ alignSelf: 'flex-start', maxWidth: '100%', flexDirection: 'row', alignItems: 'center', paddingVertical: 2, paddingRight: 4 }}
+                                >
+                                    <Text numberOfLines={1} style={{ flexShrink: 1, fontFamily: 'Nunito_700Bold', fontSize: 12, color: brand.onHeroMuted }}>{label}</Text>
+                                    <Ionicons name="chevron-down" size={12} color={brand.onHeroMuted} style={{ marginLeft: 3, flexShrink: 0 }} />
+                                </TouchableOpacity>
+                            )}
+                        />
+                    </View>
 
-                <View style={{ flex: 1, marginRight: 8 }}>
-                    <Text style={{ fontFamily: 'Nunito_800ExtraBold', fontSize: 17, color: theme.text }}>Calendar</Text>
-                    <Tabs years={data.years} activeYearId={activeYearId} activeSemId={activeSemId} compact />
-                </View>
-
-                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-                    {syncStatus === 'syncing' && <Ionicons name="cloud-upload" size={17} color={theme.textTertiary} />}
-                    {syncStatus === 'saved' && <Ionicons name="cloud-done" size={17} color={theme.success} />}
-                    {syncStatus === 'error' && <Ionicons name="cloud-offline" size={17} color={theme.error} />}
-                    {syncStatus === 'offline' && <Ionicons name="cloud-offline" size={17} color={theme.textTertiary} />}
-
-                    <SpotlightTarget id={SPOTLIGHT_IDS.calendarImport}>
+                    {isPremium ? (
+                        <View style={{ paddingHorizontal: 8, height: 24, borderRadius: 999, justifyContent: 'center', backgroundColor: brand.well, borderWidth: 1, borderColor: brand.wellLine }}>
+                            <Text style={{ fontSize: 9.5, fontFamily: 'Nunito_800ExtraBold', color: brand.onHero, letterSpacing: 0.4 }}>PRO</Text>
+                        </View>
+                    ) : (
                         <TouchableOpacity
-                            onPress={() => setShowImport(true)}
+                            onPress={() => setShowPaywall(true)}
                             accessibilityRole="button"
-                            accessibilityLabel="Scan an academic calendar image"
-                            style={iconButton}
+                            accessibilityLabel="Upgrade to FinScholar Pro"
+                            style={{ backgroundColor: '#ffffff', paddingHorizontal: 10, height: 27, borderRadius: Radius.full, flexDirection: 'row', alignItems: 'center', gap: 3.5 }}
                         >
-                            <Ionicons name="sparkles" size={17} color={isDark ? '#cbd5e1' : '#475569'} />
+                            <Ionicons name="diamond" size={9} color={brand.heroTo} />
+                            <Text style={{ fontSize: 9.5, fontFamily: 'Nunito_800ExtraBold', color: brand.heroTo }}>GET PRO</Text>
                         </TouchableOpacity>
-                    </SpotlightTarget>
+                    )}
+
+                    <View accessible accessibilityLabel={syncStatus === 'syncing' ? 'Syncing' : syncStatus === 'saved' ? 'Synced' : 'Offline'} style={{ width: 22, alignItems: 'center' }}>
+                        {syncStatus === 'syncing' && <Ionicons name="cloud-upload" size={18} color={brand.onHeroMuted} />}
+                        {syncStatus === 'saved' && <Ionicons name="cloud-done" size={18} color={brand.onHero} />}
+                        {(syncStatus === 'offline' || syncStatus === 'error') && <Ionicons name="cloud-offline" size={18} color={brand.onHeroMuted} />}
+                    </View>
 
                     <TouchableOpacity
                         onPress={() => router.push('/(tabs)/profile')}
                         accessibilityRole="button"
                         accessibilityLabel="Settings"
-                        style={iconButton}
+                        style={{ width: 38, height: 38, borderRadius: 19, alignItems: 'center', justifyContent: 'center', backgroundColor: brand.well, borderWidth: 1, borderColor: brand.wellLine }}
                     >
-                        <Ionicons name="settings-outline" size={17} color={isDark ? '#cbd5e1' : '#475569'} />
+                        <Ionicons name="settings-outline" size={18} color={brand.onHero} />
                     </TouchableOpacity>
+
+                    {/* The tour points here: scanning the school calendar is one
+                        of the sheet's actions, and this button is always mounted. */}
+                    <SpotlightTarget id={SPOTLIGHT_IDS.calendarImport}>
+                        <TouchableOpacity
+                            onPress={() => (ready ? setShowActions(true) : setShowImport(true))}
+                            activeOpacity={0.8}
+                            accessibilityRole="button"
+                            accessibilityLabel="Add an event, scan a school calendar or set term dates"
+                            style={{ width: 38, height: 38, borderRadius: 19, alignItems: 'center', justifyContent: 'center', backgroundColor: '#ffffff' }}
+                        >
+                            <Ionicons name="add" size={22} color={brand.heroTo} />
+                        </TouchableOpacity>
+                    </SpotlightTarget>
                 </View>
             </View>
 
-            {!hasTerms ? (
-                <NoTermsState isDark={isDark} theme={theme} onSetup={() => router.push('/academic-manager')} />
-            ) : !activeSemId ? (
-                <NoSemesterState theme={theme} />
-            ) : (
-                <>
-                    {/* ── View switch + search/filter ──────────────────────── */}
-                    <View style={{ paddingHorizontal: GUTTER, paddingVertical: 7, ...barStyle }}>
-                        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-                            <View
-                                style={{
-                                    flex: 1,
-                                    flexDirection: 'row',
-                                    borderRadius: Radius.full,
-                                    padding: 3,
-                                    backgroundColor: isDark ? theme.surfaceSecondary : '#f1f5f9',
-                                    borderWidth: 1,
-                                    borderColor: theme.cardBorder,
-                                }}
+            {!ready ? (
+                <ScrollView contentContainerStyle={{ padding: GUTTER + 4, paddingTop: 24, paddingBottom: tabBarHeight + 24 }}>
+                    <Card radius={Radius['2xl']}>
+                        <Ionicons name="calendar-outline" size={30} color={tints.schedule.ink} />
+                        <Text style={{ fontFamily: 'Nunito_900Black', fontSize: 17, color: theme.text, marginTop: 10 }}>
+                            {hasTerms ? 'No semester selected' : 'No academic terms yet'}
+                        </Text>
+                        <Text style={{ fontFamily: 'Nunito_400Regular', fontSize: 13, lineHeight: 19, color: theme.textSecondary, marginTop: 4 }}>
+                            {hasTerms
+                                ? 'Pick a term from the switcher at the top to see its calendar.'
+                                : 'Your calendar hangs off a term. Set one up and every date you add will have a home.'}
+                        </Text>
+                        {!hasTerms && (
+                            <TouchableOpacity
+                                onPress={() => router.push('/academic-manager')}
+                                accessibilityRole="button"
+                                style={{ marginTop: 14, height: 46, borderRadius: Radius.xl, alignItems: 'center', justifyContent: 'center', backgroundColor: theme.primary }}
                             >
+                                <Text style={{ fontFamily: 'Nunito_900Black', fontSize: 14.5, color: '#ffffff' }}>Set up a term</Text>
+                            </TouchableOpacity>
+                        )}
+                    </Card>
+                </ScrollView>
+            ) : (
+                <ScrollView
+                    style={{ flex: 1 }}
+                    stickyHeaderIndices={[1]}
+                    contentContainerStyle={{ paddingBottom: tabBarHeight + 24 }}
+                    showsVerticalScrollIndicator={false}
+                    keyboardShouldPersistTaps="handled"
+                >
+                    {/* ── Band: the week and the term ──────────────────────── */}
+                    <View style={{ borderBottomLeftRadius: Radius['3xl'], borderBottomRightRadius: Radius['3xl'], overflow: 'hidden' }}>
+                        <BandSurface isDark={isDark} motif="none" style={{ paddingHorizontal: GUTTER - 2, paddingTop: 2, paddingBottom: 16 }}>
+                            <CalendarBand
+                                isDark={isDark}
+                                today={today}
+                                selectedKey={selectedKey}
+                                itemsByDate={itemsByDate}
+                                term={termProgress}
+                                onSelectDate={selectDate}
+                                onOpenTerm={openTermSheet}
+                            />
+                        </BandSurface>
+                    </View>
+
+                    {/* ── Pinned: view switch, search, filters ─────────────── */}
+                    <View style={{ paddingHorizontal: GUTTER, paddingTop: 12, paddingBottom: 10, backgroundColor: theme.background }}>
+                        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                            <View style={{ flex: 1, flexDirection: 'row', borderRadius: Radius.full, padding: 3, backgroundColor: trackFill }}>
                                 {([
-                                    { key: 'month', label: 'Month', icon: 'grid' },
+                                    { key: 'month', label: 'Month', icon: 'grid-outline' },
                                     { key: 'agenda', label: 'Agenda', icon: 'list' },
                                 ] as const).map(mode => {
                                     const active = viewMode === mode.key;
@@ -513,30 +599,18 @@ export default function CalendarScreen() {
                                         <TouchableOpacity
                                             key={mode.key}
                                             onPress={() => setViewMode(mode.key)}
+                                            activeOpacity={0.8}
                                             accessibilityRole="tab"
                                             accessibilityState={{ selected: active }}
                                             accessibilityLabel={`${mode.label} view`}
                                             style={{
-                                                flex: 1,
-                                                paddingVertical: 6,
-                                                borderRadius: Radius.full,
-                                                flexDirection: 'row',
-                                                alignItems: 'center',
-                                                justifyContent: 'center',
+                                                flex: 1, height: 36, borderRadius: Radius.full,
+                                                flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 5,
                                                 backgroundColor: active ? theme.primary : 'transparent',
                                             }}
                                         >
-                                            <Ionicons name={mode.icon} size={13} color={active ? '#ffffff' : theme.textSecondary} />
-                                            <Text
-                                                style={{
-                                                    marginLeft: 5,
-                                                    fontSize: 12,
-                                                    fontFamily: 'Nunito_700Bold',
-                                                    color: active ? '#ffffff' : theme.textSecondary,
-                                                }}
-                                            >
-                                                {mode.label}
-                                            </Text>
+                                            <Ionicons name={mode.icon} size={14} color={active ? '#ffffff' : theme.textSecondary} />
+                                            <Text style={{ fontSize: 12.5, fontFamily: 'Nunito_800ExtraBold', color: active ? '#ffffff' : theme.textSecondary }}>{mode.label}</Text>
                                         </TouchableOpacity>
                                     );
                                 })}
@@ -547,32 +621,24 @@ export default function CalendarScreen() {
                                     setShowSearch(s => !s);
                                     if (showSearch) setQuery('');
                                 }}
+                                activeOpacity={0.8}
                                 accessibilityRole="button"
                                 accessibilityLabel={showSearch ? 'Close search' : 'Search events'}
                                 accessibilityState={{ selected: showSearch }}
-                                style={{
-                                    ...iconButton,
-                                    backgroundColor: showSearch ? theme.primary : iconButton.backgroundColor,
-                                }}
+                                style={{ ...circleButton, width: 42, height: 42, backgroundColor: showSearch ? theme.primary : trackFill }}
                             >
-                                <Ionicons name="search" size={16} color={showSearch ? '#ffffff' : theme.textSecondary} />
+                                <Ionicons name="search" size={17} color={showSearch ? '#ffffff' : theme.textSecondary} />
                             </TouchableOpacity>
 
                             <TouchableOpacity
                                 onPress={() => setShowFilters(f => !f)}
+                                activeOpacity={0.8}
                                 accessibilityRole="button"
                                 accessibilityLabel={showFilters ? 'Hide filters' : 'Show filters'}
                                 accessibilityState={{ selected: showFilters }}
-                                style={{
-                                    ...iconButton,
-                                    backgroundColor: showFilters || filtersActive ? theme.primary : iconButton.backgroundColor,
-                                }}
+                                style={{ ...circleButton, width: 42, height: 42, backgroundColor: showFilters || filtersActive ? theme.primary : trackFill }}
                             >
-                                <Ionicons
-                                    name="options-outline"
-                                    size={16}
-                                    color={showFilters || filtersActive ? '#ffffff' : theme.textSecondary}
-                                />
+                                <Ionicons name="options-outline" size={17} color={showFilters || filtersActive ? '#ffffff' : theme.textSecondary} />
                             </TouchableOpacity>
                         </View>
 
@@ -581,16 +647,16 @@ export default function CalendarScreen() {
                                 style={{
                                     flexDirection: 'row',
                                     alignItems: 'center',
-                                    marginTop: 7,
+                                    marginTop: 8,
                                     paddingHorizontal: 12,
-                                    height: 36,
+                                    height: 40,
                                     borderRadius: Radius.full,
-                                    backgroundColor: theme.inputBg,
+                                    backgroundColor: theme.surface,
                                     borderWidth: 1,
-                                    borderColor: theme.inputBorder,
+                                    borderColor: theme.cardBorder,
                                 }}
                             >
-                                <Ionicons name="search" size={14} color={theme.textTertiary} />
+                                <Ionicons name="search" size={15} color={theme.textTertiary} />
                                 <TextInput
                                     autoFocus
                                     value={query}
@@ -598,14 +664,7 @@ export default function CalendarScreen() {
                                     placeholder="Search events, tasks, subjects…"
                                     placeholderTextColor={theme.textTertiary}
                                     accessibilityLabel="Search the calendar"
-                                    style={{
-                                        flex: 1,
-                                        marginLeft: 8,
-                                        fontFamily: 'Nunito_400Regular',
-                                        fontSize: 13.5,
-                                        color: theme.text,
-                                        paddingVertical: 0,
-                                    }}
+                                    style={{ flex: 1, marginLeft: 8, fontFamily: 'Nunito_600SemiBold', fontSize: 14, color: theme.text, paddingVertical: 0 }}
                                 />
                                 {query.length > 0 && (
                                     <TouchableOpacity
@@ -614,7 +673,7 @@ export default function CalendarScreen() {
                                         accessibilityLabel="Clear search"
                                         hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
                                     >
-                                        <Ionicons name="close-circle" size={15} color={theme.textTertiary} />
+                                        <Ionicons name="close-circle" size={16} color={theme.textTertiary} />
                                     </TouchableOpacity>
                                 )}
                             </View>
@@ -622,11 +681,7 @@ export default function CalendarScreen() {
 
                         {showFilters && (
                             <View style={{ marginTop: 8 }}>
-                                <ScrollView
-                                    horizontal
-                                    showsHorizontalScrollIndicator={false}
-                                    contentContainerStyle={{ gap: 6, paddingRight: 4 }}
-                                >
+                                <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 6, paddingRight: 4 }}>
                                     <FilterChip
                                         label={scope === 'term' ? 'This term' : 'All terms'}
                                         icon={scope === 'term' ? 'bookmark' : 'albums-outline'}
@@ -657,11 +712,7 @@ export default function CalendarScreen() {
                                     />
                                 </ScrollView>
 
-                                <ScrollView
-                                    horizontal
-                                    showsHorizontalScrollIndicator={false}
-                                    contentContainerStyle={{ gap: 6, paddingRight: 4, marginTop: 6 }}
-                                >
+                                <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 6, paddingRight: 4, marginTop: 6 }}>
                                     {EVENT_TYPE_ORDER.map(type => {
                                         const tint = getEventTint(type, isDark);
                                         const active = activeTypes.includes(type);
@@ -676,29 +727,15 @@ export default function CalendarScreen() {
                                                     flexDirection: 'row',
                                                     alignItems: 'center',
                                                     paddingHorizontal: 10,
-                                                    height: 28,
+                                                    height: 30,
                                                     borderRadius: Radius.full,
                                                     borderWidth: 1,
-                                                    backgroundColor: active ? tint.fill : 'transparent',
+                                                    backgroundColor: active ? tint.fill : theme.surface,
                                                     borderColor: active ? tint.solid : theme.cardBorder,
                                                 }}
                                             >
-                                                <View
-                                                    style={{
-                                                        width: 6,
-                                                        height: 6,
-                                                        borderRadius: 3,
-                                                        marginRight: 5,
-                                                        backgroundColor: tint.solid,
-                                                    }}
-                                                />
-                                                <Text
-                                                    style={{
-                                                        fontFamily: 'Nunito_700Bold',
-                                                        fontSize: 11.5,
-                                                        color: active ? tint.ink : theme.textSecondary,
-                                                    }}
-                                                >
+                                                <View style={{ width: 7, height: 7, borderRadius: 4, marginRight: 6, backgroundColor: tint.solid }} />
+                                                <Text style={{ fontFamily: 'Nunito_700Bold', fontSize: 12, color: active ? tint.ink : theme.textSecondary }}>
                                                     {getEventLabel(type)}
                                                 </Text>
                                             </TouchableOpacity>
@@ -707,199 +744,118 @@ export default function CalendarScreen() {
                                 </ScrollView>
                             </View>
                         )}
-                        {/* Term strip. It lives inside the control bar rather
-                            than under it — as its own banded row it made a
-                            third stacked bar between the app bar and the
-                            calendar, and the screen read as chrome. */}
-                        <TouchableOpacity
-                            onPress={() => setShowTermSheet(true)}
-                            accessibilityRole="button"
-                            accessibilityLabel={
-                                termProgress.state === 'active'
-                                    ? `Term progress: week ${termProgress.weekNumber} of ${termProgress.totalWeeks}, ${termProgress.daysLeft} days left. Tap to edit term dates.`
-                                    : 'Set the term dates'
-                            }
-                            style={{ flexDirection: 'row', alignItems: 'center', marginTop: 8 }}
-                        >
-                            <Ionicons
-                                name={termProgress.state === 'unset' ? 'alert-circle-outline' : 'flag-outline'}
-                                size={12}
-                                color={termProgress.state === 'unset' ? theme.primary : theme.textTertiary}
-                                style={{ marginRight: 6 }}
-                            />
-                            <Text
-                                numberOfLines={1}
-                                style={{
-                                    fontFamily: 'Nunito_700Bold',
-                                    fontSize: 11.5,
-                                    color: termProgress.state === 'unset' ? theme.primary : theme.textTertiary,
-                                }}
-                            >
-                                {termProgress.state === 'active'
-                                    ? `Week ${termProgress.weekNumber} of ${termProgress.totalWeeks} · ${termProgress.daysLeft} ${termProgress.daysLeft === 1 ? 'day' : 'days'} left`
-                                    : termProgress.state === 'upcoming'
-                                        ? `Term starts in ${termProgress.daysUntilStart} ${termProgress.daysUntilStart === 1 ? 'day' : 'days'}`
-                                        : termProgress.state === 'ended'
-                                            ? 'This term has ended'
-                                            : 'Set your term dates'}
-                            </Text>
-
-                            {termProgress.state === 'active' && (
-                                <View style={{ flex: 1, marginLeft: 10, marginRight: 6 }}>
-                                    <ProgressBar
-                                        progress={termProgress.percent}
-                                        height={3}
-                                        color={tints.schedule.solid}
-                                        animate={false}
-                                    />
-                                </View>
-                            )}
-                            {termProgress.state !== 'active' && <View style={{ flex: 1 }} />}
-
-                            <Ionicons name="chevron-forward" size={12} color={theme.textTertiary} />
-                        </TouchableOpacity>
                     </View>
 
                     {/* ── Body ─────────────────────────────────────────────── */}
                     {viewMode === 'month' ? (
-                        /**
-                         * The month view is **one scrolling page**: the grid and
-                         * the day's timeline share a single `ScrollView`. It was
-                         * previously a fixed column with the grid pinned above a
-                         * separately-scrolling panel, which left the day's
-                         * content stuck behind the floating tab bar with nowhere
-                         * to scroll to. Nothing here may own a nested vertical
-                         * scroll.
-                         */
-                        <ScrollView
-                            showsVerticalScrollIndicator={false}
-                            contentContainerStyle={{ paddingBottom: tabBarHeight + 84 }}
-                            // The viewport height is what the grid sizes against
-                            // so it fills the first screen the way a calendar
-                            // app's month view does, with the day's timeline
-                            // waiting just below the fold.
-                            onLayout={e => {
-                                const h = e.nativeEvent.layout.height;
-                                if (Math.abs(h - viewportHeight) > 1) setViewportHeight(h);
-                            }}
-                        >
-                            {/* Month header */}
-                            <View
-                                style={{
-                                    flexDirection: 'row',
-                                    alignItems: 'center',
-                                    paddingHorizontal: GUTTER,
-                                    paddingTop: 10,
-                                    paddingBottom: 8,
-                                }}
-                            >
-                                <Text
-                                    accessibilityRole="header"
-                                    style={{ flex: 1, fontFamily: 'Nunito_900Black', fontSize: 20, color: theme.text, letterSpacing: -0.4 }}
-                                >
-                                    {monthAnchor.toLocaleDateString('en-US', { month: 'long', year: 'numeric' })}
-                                </Text>
-
-                                {(monthAnchor.getMonth() !== today.getMonth() ||
-                                    monthAnchor.getFullYear() !== today.getFullYear() ||
-                                    selectedKey !== toDateKey(today)) && (
-                                    <TouchableOpacity
-                                        onPress={goToday}
-                                        activeOpacity={0.7}
-                                        accessibilityRole="button"
-                                        accessibilityLabel="Jump to today"
-                                        style={{
-                                            paddingHorizontal: 12,
-                                            height: 30,
-                                            justifyContent: 'center',
-                                            borderRadius: Radius.full,
-                                            borderWidth: 1,
-                                            borderColor: theme.cardBorder,
-                                            backgroundColor: theme.surface,
-                                        }}
-                                    >
-                                        <Text style={{ fontFamily: 'Nunito_800ExtraBold', fontSize: 11.5, color: theme.primary }}>
-                                            Today
-                                        </Text>
-                                    </TouchableOpacity>
-                                )}
-                            </View>
-
-                            {/* Month pills. They replace a pair of chevrons: two
-                                arrows move one month at a time and say nothing
-                                about where you are in the term. */}
-                            <View style={{ paddingHorizontal: GUTTER, paddingBottom: 10 }}>
-                                <MonthStrip anchor={monthAnchor} today={today} onSelect={setMonthAnchor} />
-                            </View>
-
-                            {/* Full bleed — the lattice runs to both screen
-                                edges, which is what makes it read as a calendar
-                                rather than a date picker in a box. */}
-                            <MonthGrid
-                                month={monthAnchor}
+                        <View style={{ paddingTop: 4 }}>
+                            <ComingUp
+                                isDark={isDark}
                                 today={today}
-                                selectedKey={selectedKey}
-                                itemsByDate={itemsByDate}
-                                termStartKey={termProgress.startKey}
-                                termEndKey={termProgress.endKey}
-                                height={gridHeight}
-                                onSelectDate={selectDate}
-                                onChangeMonth={delta => setMonthAnchor(m => addMonths(m, delta))}
+                                items={comingUp}
+                                weekCount={focus.weekCount}
+                                gutter={GUTTER}
+                                onPressItem={openComingUpItem}
+                                onSeeAll={() => {
+                                    setAgendaRange('upcoming');
+                                    setViewMode('agenda');
+                                }}
+                                onScan={() => setShowImport(true)}
+                                onAdd={openAddEvent}
                             />
 
-                            <View style={{ paddingHorizontal: GUTTER, paddingTop: 14 }}>
+                            {/* The month, as a card on the page like every other surface. */}
+                            <View style={{ paddingHorizontal: GUTTER, marginTop: 16 }}>
+                                <Card padding={0} radius={Radius['2xl']} style={{ overflow: 'hidden' }}>
+                                    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, paddingLeft: 14, paddingRight: 10, paddingTop: 11, paddingBottom: 4 }}>
+                                        <Text
+                                            accessibilityRole="header"
+                                            style={{ flex: 1, fontFamily: 'Nunito_900Black', fontSize: 17, color: theme.text, letterSpacing: -0.3 }}
+                                        >
+                                            {monthAnchor.toLocaleDateString('en-US', { month: 'long', year: 'numeric' })}
+                                        </Text>
+                                        {!showingToday && (
+                                            <TouchableOpacity
+                                                onPress={goToday}
+                                                activeOpacity={0.75}
+                                                accessibilityRole="button"
+                                                accessibilityLabel="Jump to today"
+                                                style={{ paddingHorizontal: 11, height: 28, justifyContent: 'center', borderRadius: Radius.full, backgroundColor: tints.schedule.fill, borderWidth: 1, borderColor: tints.schedule.line }}
+                                            >
+                                                <Text style={{ fontFamily: 'Nunito_800ExtraBold', fontSize: 11.5, color: tints.schedule.ink }}>Today</Text>
+                                            </TouchableOpacity>
+                                        )}
+                                        <TouchableOpacity
+                                            onPress={() => setMonthAnchor(m => addMonths(m, -1))}
+                                            activeOpacity={0.7}
+                                            accessibilityRole="button"
+                                            accessibilityLabel="Previous month"
+                                            style={{ ...circleButton, width: 30, height: 30, backgroundColor: theme.surfaceSecondary }}
+                                        >
+                                            <Ionicons name="chevron-back" size={15} color={theme.textSecondary} />
+                                        </TouchableOpacity>
+                                        <TouchableOpacity
+                                            onPress={() => setMonthAnchor(m => addMonths(m, 1))}
+                                            activeOpacity={0.7}
+                                            accessibilityRole="button"
+                                            accessibilityLabel="Next month"
+                                            style={{ ...circleButton, width: 30, height: 30, backgroundColor: theme.surfaceSecondary }}
+                                        >
+                                            <Ionicons name="chevron-forward" size={15} color={theme.textSecondary} />
+                                        </TouchableOpacity>
+                                    </View>
+                                    <MonthGrid
+                                        month={monthAnchor}
+                                        today={today}
+                                        selectedKey={selectedKey}
+                                        itemsByDate={itemsByDate}
+                                        termStartKey={termProgress.startKey}
+                                        termEndKey={termProgress.endKey}
+                                        onSelectDate={selectDate}
+                                        onChangeMonth={delta => setMonthAnchor(m => addMonths(m, delta))}
+                                    />
+                                </Card>
+                            </View>
+
+                            <View style={{ paddingHorizontal: GUTTER + 2, paddingTop: 18 }}>
                                 <DayPanel
                                     dateKey={selectedKey}
                                     today={today}
                                     items={selectedItems}
                                     classes={selectedClasses}
-                                    onAddEvent={() => setEventSheet({ open: true, editing: null })}
+                                    onAddEvent={openAddEvent}
                                     onEditEvent={item => setEventSheet({ open: true, editing: item })}
                                     onDeleteEvent={item => confirmDelete([item])}
                                     onPressTask={openTask}
                                     onPressClass={openSchedule}
                                 />
                             </View>
-                        </ScrollView>
+                        </View>
                     ) : (
-                        <View style={{ flex: 1 }}>
+                        <View style={{ paddingHorizontal: GUTTER + 2 }}>
                             {/* Agenda controls */}
-                            <View
-                                style={{
-                                    flexDirection: 'row',
-                                    alignItems: 'center',
-                                    paddingHorizontal: GUTTER,
-                                    paddingTop: 10,
-                                    paddingBottom: 6,
-                                    gap: 6,
-                                }}
-                            >
+                            <View style={{ flexDirection: 'row', alignItems: 'center', paddingTop: 2, paddingBottom: 4, gap: 6 }}>
                                 {(['upcoming', 'past'] as const).map(range => {
                                     const active = agendaRange === range;
                                     return (
                                         <TouchableOpacity
                                             key={range}
                                             onPress={() => setAgendaRange(range)}
+                                            activeOpacity={0.8}
                                             accessibilityRole="tab"
                                             accessibilityState={{ selected: active }}
                                             accessibilityLabel={range === 'upcoming' ? 'Upcoming items' : 'Past items'}
                                             style={{
-                                                paddingHorizontal: 12,
-                                                height: 28,
+                                                paddingHorizontal: 13,
+                                                height: 30,
                                                 justifyContent: 'center',
                                                 borderRadius: Radius.full,
+                                                backgroundColor: active ? tints.schedule.fill : 'transparent',
                                                 borderWidth: 1,
-                                                backgroundColor: active ? theme.primary : 'transparent',
-                                                borderColor: active ? theme.primary : theme.cardBorder,
+                                                borderColor: active ? tints.schedule.line : theme.cardBorder,
                                             }}
                                         >
-                                            <Text
-                                                style={{
-                                                    fontFamily: 'Nunito_800ExtraBold',
-                                                    fontSize: 11.5,
-                                                    color: active ? '#ffffff' : theme.textSecondary,
-                                                }}
-                                            >
+                                            <Text style={{ fontFamily: 'Nunito_800ExtraBold', fontSize: 12, color: active ? tints.schedule.ink : theme.textSecondary }}>
                                                 {range === 'upcoming' ? 'Upcoming' : 'Past'}
                                             </Text>
                                         </TouchableOpacity>
@@ -911,30 +867,20 @@ export default function CalendarScreen() {
                                 {selectMode ? (
                                     <>
                                         <TouchableOpacity
-                                            onPress={() =>
-                                                confirmDelete(
-                                                    agendaItems.filter(i => i.kind === 'event' && selectedIds.has(i.id)),
-                                                )
-                                            }
+                                            onPress={() => confirmDelete(agendaItems.filter(i => i.kind === 'event' && selectedIds.has(i.id)))}
                                             disabled={selectedIds.size === 0}
                                             accessibilityRole="button"
                                             accessibilityLabel={`Delete ${selectedIds.size} selected events`}
                                             accessibilityState={{ disabled: selectedIds.size === 0 }}
                                             style={{
                                                 paddingHorizontal: 12,
-                                                height: 28,
+                                                height: 30,
                                                 justifyContent: 'center',
                                                 borderRadius: Radius.full,
                                                 backgroundColor: selectedIds.size === 0 ? theme.surfaceSecondary : tints.danger.solid,
                                             }}
                                         >
-                                            <Text
-                                                style={{
-                                                    fontFamily: 'Nunito_800ExtraBold',
-                                                    fontSize: 11.5,
-                                                    color: selectedIds.size === 0 ? theme.textTertiary : '#ffffff',
-                                                }}
-                                            >
+                                            <Text style={{ fontFamily: 'Nunito_800ExtraBold', fontSize: 12, color: selectedIds.size === 0 ? theme.textTertiary : '#ffffff' }}>
                                                 {`Delete ${selectedIds.size || ''}`.trim()}
                                             </Text>
                                         </TouchableOpacity>
@@ -945,11 +891,9 @@ export default function CalendarScreen() {
                                             }}
                                             accessibilityRole="button"
                                             accessibilityLabel="Leave select mode"
-                                            style={{ paddingHorizontal: 10, height: 28, justifyContent: 'center' }}
+                                            style={{ paddingHorizontal: 10, height: 30, justifyContent: 'center' }}
                                         >
-                                            <Text style={{ fontFamily: 'Nunito_800ExtraBold', fontSize: 11.5, color: theme.textSecondary }}>
-                                                Done
-                                            </Text>
+                                            <Text style={{ fontFamily: 'Nunito_800ExtraBold', fontSize: 12, color: theme.textSecondary }}>Done</Text>
                                         </TouchableOpacity>
                                     </>
                                 ) : (
@@ -957,95 +901,64 @@ export default function CalendarScreen() {
                                         onPress={() => setSelectMode(true)}
                                         accessibilityRole="button"
                                         accessibilityLabel="Select events to delete"
-                                        style={{
-                                            paddingHorizontal: 12,
-                                            height: 28,
-                                            justifyContent: 'center',
-                                            borderRadius: Radius.full,
-                                            borderWidth: 1,
-                                            borderColor: theme.cardBorder,
-                                        }}
+                                        style={{ paddingHorizontal: 12, height: 30, justifyContent: 'center', borderRadius: Radius.full, borderWidth: 1, borderColor: theme.cardBorder }}
                                     >
-                                        <Text style={{ fontFamily: 'Nunito_800ExtraBold', fontSize: 11.5, color: theme.textSecondary }}>
-                                            Select
-                                        </Text>
+                                        <Text style={{ fontFamily: 'Nunito_800ExtraBold', fontSize: 12, color: theme.textSecondary }}>Select</Text>
                                     </TouchableOpacity>
                                 )}
                             </View>
 
-                            <AgendaList
-                                items={agendaItems}
-                                today={today}
-                                reversed={agendaRange === 'past'}
-                                showTerm={scope === 'all'}
-                                selectMode={selectMode}
-                                selectedIds={selectedIds}
-                                onToggleSelect={toggleSelected}
-                                onPressEvent={item => setEventSheet({ open: true, editing: item })}
-                                onEditEvent={item => setEventSheet({ open: true, editing: item })}
-                                onDeleteEvent={item => confirmDelete([item])}
-                                onPressTask={openTask}
-                                bottomPadding={tabBarHeight + 84}
-                                ListEmptyComponent={
-                                    <AgendaEmpty
-                                        title={
-                                            query || filtersActive
-                                                ? 'Nothing matches those filters'
-                                                : agendaRange === 'upcoming'
-                                                    ? 'Nothing coming up'
-                                                    : 'Nothing behind you yet'
-                                        }
-                                        body={
-                                            query || filtersActive
-                                                ? 'Try clearing the search or turning a filter back on.'
-                                                : 'Add exam weeks, deadlines and holidays — or scan your school’s academic calendar with the sparkle button.'
-                                        }
-                                    />
-                                }
-                            />
+                            {agendaItems.length === 0 ? (
+                                <AgendaEmpty
+                                    title={
+                                        query || filtersActive
+                                            ? 'Nothing matches those filters'
+                                            : agendaRange === 'upcoming'
+                                                ? 'Nothing coming up'
+                                                : 'Nothing behind you yet'
+                                    }
+                                    body={
+                                        query || filtersActive
+                                            ? 'Try clearing the search or turning a filter back on.'
+                                            : 'Add exam weeks, deadlines and holidays — or scan your school’s academic calendar from the + button.'
+                                    }
+                                />
+                            ) : (
+                                <AgendaList
+                                    items={agendaItems}
+                                    today={today}
+                                    reversed={agendaRange === 'past'}
+                                    showTerm={scope === 'all'}
+                                    selectMode={selectMode}
+                                    selectedIds={selectedIds}
+                                    onToggleSelect={toggleSelected}
+                                    onPressEvent={item => setEventSheet({ open: true, editing: item })}
+                                    onEditEvent={item => setEventSheet({ open: true, editing: item })}
+                                    onDeleteEvent={item => confirmDelete([item])}
+                                    onPressTask={openTask}
+                                />
+                            )}
                         </View>
                     )}
-                </>
+                </ScrollView>
             )}
 
-            {/* ── Add event ────────────────────────────────────────────────
-                A floating button rather than a pill in the day header and a
-                second one in the agenda toolbar. The month view scrolls now, so
-                a header button scrolls away exactly when a student has browsed
-                to the day they want to add something to. It sits above the
-                floating tab bar, and both lists reserve room for it. */}
-            {hasTerms && activeSemId && !selectMode && (
-                <TouchableOpacity
-                    onPress={() => {
-                        if (viewMode === 'agenda') setSelectedKey(toDateKey(today));
-                        setEventSheet({ open: true, editing: null });
-                    }}
-                    activeOpacity={0.85}
-                    accessibilityRole="button"
-                    accessibilityLabel={
-                        viewMode === 'agenda'
-                            ? 'Add an event today'
-                            : `Add an event on ${formatDateKeyLong(selectedKey)}`
-                    }
-                    style={{
-                        position: 'absolute',
-                        right: 16,
-                        bottom: tabBarHeight + 12,
-                        width: 54,
-                        height: 54,
-                        borderRadius: Radius.full,
-                        alignItems: 'center',
-                        justifyContent: 'center',
-                        backgroundColor: theme.primary,
-                        borderBottomWidth: 3,
-                        borderBottomColor: isDark ? '#5b62c9' : '#3730a3',
-                    }}
-                >
-                    <Ionicons name="add" size={27} color="#ffffff" />
-                </TouchableOpacity>
-            )}
+            {/* ── The + button's sheet ─────────────────────────────────────── */}
+            <KeyboardSheet
+                visible={showActions}
+                onClose={() => setShowActions(false)}
+                title="Your calendar"
+                subtitle={termLabel}
+                icon="calendar-outline"
+                tint={tints.schedule}
+            >
+                <View style={{ gap: 8 }}>
+                    <ActionRow theme={theme} tint={tints.schedule} icon="add" title="Add an event" body={`On ${formatDateKeyShort(selectedKey)}`} onPress={() => { setShowActions(false); setTimeout(openAddEvent, 250); }} />
+                    <ActionRow theme={theme} tint={tints.tools} icon="sparkles" title="Scan a school calendar" body="Fin pulls out exams, holidays and deadlines" onPress={() => { setShowActions(false); setTimeout(() => setShowImport(true), 250); }} />
+                    <ActionRow theme={theme} tint={tints.attendance} icon="calendar-number-outline" title="Term dates" body={rangeLabel || 'Shows how far through the term you are'} onPress={() => { setShowActions(false); setTimeout(openTermSheet, 250); }} />
+                </View>
+            </KeyboardSheet>
 
-            {/* ── Sheets ───────────────────────────────────────────────────── */}
             <EventSheet
                 visible={eventSheet.open}
                 editing={editingDraft}
@@ -1080,6 +993,8 @@ export default function CalendarScreen() {
             />
 
             <CalendarImportModal visible={showImport} onClose={() => setShowImport(false)} onImport={handleImport} />
+
+            <PremiumPaywallModal visible={showPaywall} onClose={() => setShowPaywall(false)} />
         </SafeAreaView>
     );
 }
@@ -1111,89 +1026,39 @@ function FilterChip({
                 flexDirection: 'row',
                 alignItems: 'center',
                 paddingHorizontal: 10,
-                height: 28,
+                height: 30,
                 borderRadius: Radius.full,
                 borderWidth: 1,
-                backgroundColor: active ? theme.primary : 'transparent',
+                backgroundColor: active ? theme.primary : theme.surface,
                 borderColor: active ? theme.primary : theme.cardBorder,
             }}
         >
             <Ionicons name={icon} size={12} color={active ? '#ffffff' : theme.textSecondary} style={{ marginRight: 4 }} />
-            <Text style={{ fontFamily: 'Nunito_700Bold', fontSize: 11.5, color: active ? '#ffffff' : theme.textSecondary }}>
+            <Text style={{ fontFamily: 'Nunito_700Bold', fontSize: 12, color: active ? '#ffffff' : theme.textSecondary }}>
                 {label}
             </Text>
         </TouchableOpacity>
     );
 }
 
-function NoTermsState({
-    isDark,
-    theme,
-    onSetup,
-}: {
-    isDark: boolean;
-    theme: ReturnType<typeof getTheme>;
-    onSetup: () => void;
-}) {
+/** One row of the + sheet. Same shape as Schedule's, so the two sheets match. */
+function ActionRow({ theme, tint, icon, title, body, onPress }: { theme: any; tint: any; icon: keyof typeof Ionicons.glyphMap; title: string; body: string; onPress: () => void }) {
     return (
-        <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 32 }}>
-            <Ionicons name="school-outline" size={54} color={isDark ? '#2c3444' : '#cbd5e1'} />
-            <Text style={{ fontFamily: 'Nunito_900Black', fontSize: 18, color: theme.text, marginTop: 16 }}>
-                No academic years yet
-            </Text>
-            <Text
-                style={{
-                    fontFamily: 'Nunito_400Regular',
-                    fontSize: 13,
-                    color: theme.textTertiary,
-                    textAlign: 'center',
-                    lineHeight: 19,
-                    marginTop: 6,
-                }}
-            >
-                Your calendar hangs off a term. Create one in the Academic Manager and every date you add will have a home.
-            </Text>
-            <TouchableOpacity
-                onPress={onSetup}
-                accessibilityRole="button"
-                accessibilityLabel="Go to the Academic Manager"
-                style={{
-                    flexDirection: 'row',
-                    alignItems: 'center',
-                    marginTop: 22,
-                    paddingHorizontal: 20,
-                    paddingVertical: 12,
-                    borderRadius: Radius.full,
-                    backgroundColor: theme.primary,
-                    borderBottomWidth: 2,
-                    borderBottomColor: isDark ? '#5b62c9' : '#3730a3',
-                }}
-            >
-                <Ionicons name="add" size={17} color="#ffffff" />
-                <Text style={{ fontFamily: 'Nunito_800ExtraBold', fontSize: 14, color: '#ffffff', marginLeft: 6 }}>
-                    Set up a term
-                </Text>
-            </TouchableOpacity>
-        </View>
-    );
-}
-
-function NoSemesterState({ theme }: { theme: ReturnType<typeof getTheme> }) {
-    return (
-        <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 32 }}>
-            <Ionicons name="calendar-outline" size={44} color={theme.textTertiary} />
-            <Text
-                style={{
-                    fontFamily: 'Nunito_700Bold',
-                    fontSize: 14,
-                    color: theme.textSecondary,
-                    textAlign: 'center',
-                    marginTop: 14,
-                    lineHeight: 20,
-                }}
-            >
-                No semester selected.{'\n'}Pick a term from the header to see its calendar.
-            </Text>
-        </View>
+        <TouchableOpacity
+            onPress={onPress}
+            activeOpacity={0.75}
+            accessibilityRole="button"
+            accessibilityLabel={`${title}. ${body}`}
+            style={{ flexDirection: 'row', alignItems: 'center', gap: 12, padding: 12, borderRadius: Radius.xl, backgroundColor: theme.surfaceSecondary }}
+        >
+            <View style={{ width: 40, height: 40, borderRadius: 13, alignItems: 'center', justifyContent: 'center', backgroundColor: tint.fill, borderWidth: 1, borderColor: tint.line }}>
+                <Ionicons name={icon} size={19} color={tint.ink} />
+            </View>
+            <View style={{ flex: 1 }}>
+                <Text style={{ fontFamily: 'Nunito_800ExtraBold', fontSize: 14.5, color: theme.text }}>{title}</Text>
+                <Text numberOfLines={1} style={{ fontFamily: 'Nunito_600SemiBold', fontSize: 12, color: theme.textSecondary }}>{body}</Text>
+            </View>
+            <Ionicons name="chevron-forward" size={16} color={theme.textTertiary} />
+        </TouchableOpacity>
     );
 }

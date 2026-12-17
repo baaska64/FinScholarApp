@@ -34,6 +34,10 @@ yarn-error.*
 .env
 .env*.local
 
+# Google Play service account keys (never commit)
+google-play-key.json
+google-service-account.json
+
 # typescript
 *.tsbuildinfo
 
@@ -45,3 +49,7 @@ yarn-error.*
 *.apk
 *.aab
 build/
+
+# Graphify local knowledge graph (rebuilt automatically via git hooks / `graphify update .`)
+graphify-out/
+

@@ -384,9 +384,17 @@ export function runWidgetTaskHandlerTests(describe, test) {
     });
 
     test('4.5 The grade is pre-formatted for the grading system in use', () => {
-      const gpa = buildWidgetSnapshot(ledgerWith({}), { yearId: 'y1', semId: 's1', now: NOW });
-      assert.strictEqual(gpa.stats.gradeCaption, 'Term GWA');
-      assert.strictEqual(gpa.stats.gradeValue, '--', 'No marks yet reads as no grade, not as zero');
+      const gwa = buildWidgetSnapshot(ledgerWith({}), { yearId: 'y1', semId: 's1', now: NOW });
+      assert.strictEqual(gwa.stats.gradeCaption, 'Term GWA');
+      assert.strictEqual(gwa.stats.gradeValue, '--', 'No marks yet reads as no grade, not as zero');
+
+      const gpa4Ledger = ledgerWith({});
+      gpa4Ledger.settings.gradingSystem = '4_IS_BEST';
+      assert.strictEqual(buildWidgetSnapshot(gpa4Ledger, { yearId: 'y1', semId: 's1', now: NOW }).stats.gradeCaption, 'Term GPA');
+
+      const gpa5Ledger = ledgerWith({});
+      gpa5Ledger.settings.gradingSystem = '5_IS_BEST';
+      assert.strictEqual(buildWidgetSnapshot(gpa5Ledger, { yearId: 'y1', semId: 's1', now: NOW }).stats.gradeCaption, 'Term GPA');
 
       const percentLedger = ledgerWith({});
       percentLedger.settings.gradingSystem = 'PERCENT';

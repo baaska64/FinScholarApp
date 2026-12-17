@@ -9,7 +9,6 @@ import { ALL_TOUR_KEYS } from '../constants/tours';
 export default function Index() {
   const [session, setSession] = useState<Session | null>(null);
   const [loading, setLoading] = useState(true);
-  const [showOnboarding, setShowOnboarding] = useState(false);
 
   useEffect(() => {
     let cancelled = false;
@@ -21,17 +20,14 @@ export default function Index() {
         if (cancelled) return;
         setSession(session);
 
-        // Only a genuinely fresh install sees the intro. Anyone with a session
-        // or an existing local ledger is silently marked as already onboarded
-        // so an update never drops them back into the first-run flow.
-        const firstRun = await OnboardingService.isFirstRun();
+        // Classify the install once before auth or cloud sync can write a local
+        // ledger. Fresh installs are marked pending so onboarding pops up only
+        // after they pass Welcome/Login and reach `/(tabs)`.
+        await OnboardingService.classifyInstall({
+          hasSession: Boolean(session),
+          tourKeys: ALL_TOUR_KEYS,
+        });
         if (cancelled) return;
-        if (firstRun && !session) {
-          setShowOnboarding(true);
-        } else {
-          setShowOnboarding(false);
-          OnboardingService.markExistingUserOnboarded(ALL_TOUR_KEYS);
-        }
         setLoading(false);
       }
     );
@@ -44,14 +40,15 @@ export default function Index() {
     // We set a safety timeout in case onAuthStateChange doesn't fire
     // (e.g. no network + no stored session).
     const safetyTimer = setTimeout(async () => {
-      const firstRun = await OnboardingService.isFirstRun();
+      await OnboardingService.classifyInstall({
+        hasSession: false,
+        tourKeys: ALL_TOUR_KEYS,
+      });
       if (cancelled) return;
       setLoading((prev) => {
         if (prev) {
           // Still loading after 3s — no session, let them through
           setSession(null);
-          setShowOnboarding(firstRun);
-          if (!firstRun) OnboardingService.markExistingUserOnboarded(ALL_TOUR_KEYS);
           return false;
         }
         return prev;
@@ -75,10 +72,6 @@ export default function Index() {
 
   if (session) {
     return <Redirect href="/(tabs)" />;
-  }
-
-  if (showOnboarding) {
-    return <Redirect href="/onboarding" />;
   }
 
   return <Redirect href="/welcome" />;

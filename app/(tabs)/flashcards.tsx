@@ -16,6 +16,7 @@ import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context'
 import { Ionicons } from '@expo/vector-icons';
 import { useColorScheme } from 'nativewind';
 import { useFocusEffect, router } from 'expo-router';
+import { useFocusedRef } from '@/components/useFocusedRef';
 import { setStatusBarStyle } from 'expo-status-bar';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as DocumentPicker from 'expo-document-picker';
@@ -449,9 +450,11 @@ export default function FlashcardsScreen() {
     }, [])
   );
 
+  const focused = useFocusedRef();
   useEffect(() => {
     const unsub = SyncService.subscribeDataChange(() => {
-      loadDecks();
+      // Off screen, skip the reload; focus reloads anyway (see useFocusedRef).
+      if (focused.current) loadDecks();
     });
     return () => unsub();
   }, [loadDecks]);

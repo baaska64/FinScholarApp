@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { memo } from 'react';
 import Svg, { Defs, LinearGradient, RadialGradient, Stop, Path, Circle, Rect } from 'react-native-svg';
 import { getBrand } from '@/constants/Theme';
 
@@ -15,9 +15,17 @@ interface HeroBackdropProps {
     /**
      * What floats in the glow. The dashboard gets Fin's bubbles; the study tab
      * gets a fanned stack of cards and the grades tab a rising bar chart, so the
-     * bands share a colour without being the same picture.
+     * bands share a colour without being the same picture; the schedule tab
+     * gets a sliver of timetable. The calendar band is `none`: its week ribbon
+     * spans the full width, and anything drawn behind the dates is noise.
      */
-    motif?: 'bubbles' | 'cards' | 'bars';
+    motif?: 'bubbles' | 'cards' | 'bars' | 'blocks' | 'none';
+    /**
+     * Width at the right edge, in dp, that the `blocks` motif keeps clear of —
+     * the space a translucent control on the band occupies, so the motif sits
+     * beside it instead of showing through it.
+     */
+    clearRight?: number;
     /**
      * Rise of a straight, slanted bottom edge from left to right, in dp. Used
      * instead of `curve` by the grades tab, so each tab's band ends in its own
@@ -38,7 +46,7 @@ interface HeroBackdropProps {
  * Purely decorative: it takes no children and reports nothing to accessibility.
  * Content is positioned over it by the caller.
  */
-export default function HeroBackdrop({ width, height, curve = 22, motif = 'bubbles', slant = 0, isDark }: HeroBackdropProps) {
+function HeroBackdrop({ width, height, curve = 22, motif = 'bubbles', slant = 0, isDark, clearRight = 30 }: HeroBackdropProps) {
     const brand = getBrand(isDark);
     const w = Math.max(1, width);
     const h = Math.max(1, height);
@@ -94,7 +102,35 @@ export default function HeroBackdrop({ width, height, curve = 22, motif = 'bubbl
             <Path d={path} fill="url(#heroFill)" />
             <Path d={path} fill="url(#heroGlow)" />
 
-            {motif === 'bars' ? (
+            {motif === 'none' ? null : motif === 'blocks' ? (
+                // A sliver of timetable: three day columns of rounded class
+                // blocks, staggered like a real week, inside the same window.
+                [
+                    [0.22, 0.2], [0.46, 0.14],
+                    [0.3, 0.24],
+                    [0.2, 0.12], [0.36, 0.22],
+                ].map(([top, len], i) => {
+                    const col = i < 2 ? 0 : i === 2 ? 1 : 2;
+                    const bw = 20;
+                    const span = bw * 3 + 7 * 2;
+                    return (
+                        <Rect
+                            key={i}
+                            // Right-aligned, but ending where `clearRight`
+                            // begins: the schedule band's today tile is
+                            // translucent, and blocks drawn behind it showed
+                            // through it and stuck out beside it.
+                            x={w - clearRight - span + col * (bw + 7)}
+                            y={h * top}
+                            width={bw}
+                            height={Math.max(14, h * len)}
+                            rx={6}
+                            fill="#ffffff"
+                            opacity={0.05 + (i % 3) * 0.012}
+                        />
+                    );
+                })
+            ) : motif === 'bars' ? (
                 // Four rising bars, bottoms aligned at 0.64h so none reaches the
                 // slanted edge or the flat strip under the app bar.
                 [0.16, 0.24, 0.32, 0.42].map((frac, i) => {
@@ -149,3 +185,7 @@ export default function HeroBackdrop({ width, height, curve = 22, motif = 'bubbl
         </Svg>
     );
 }
+
+// Pure in its props, and redrawing an SVG gradient is not free: every band
+// re-rendered it whenever its screen did.
+export default memo(HeroBackdrop);

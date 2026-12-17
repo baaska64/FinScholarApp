@@ -292,6 +292,10 @@ export const Brand = {
     washLine: '#cde2fc',
     ink: '#125aad',
     solid: '#2e86f0',
+    /** High-contrast tactile CTA sitting directly on the brand band. */
+    ctaFill: '#ffffff',
+    ctaInk: '#125aad',
+    ctaLip: '#bcd4f6',
   },
   /**
    * The band keeps its saturation in the dark. It used to be dimmed to a
@@ -315,6 +319,10 @@ export const Brand = {
     washLine: 'rgba(74,151,245,0.20)',
     ink: '#8cc4ff',
     solid: '#4a97f5',
+    /** Slightly cooled off-white so the band CTA does not glare on dark graphite. */
+    ctaFill: '#eef4ff',
+    ctaInk: '#0c2560',
+    ctaLip: '#8fb2e6',
   },
 };
 

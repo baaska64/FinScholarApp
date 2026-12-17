@@ -6,6 +6,7 @@ import { router } from 'expo-router';
 import { getTheme, getTints, Radius } from '@/constants/Theme';
 import { triggerHaptic } from '@/components/tasks/utils';
 import { deriveOnboardingProgress } from '@/utils/onboardingProgress';
+import { getStandingNoun } from '@/utils/gradeTiers';
 
 export interface GettingStartedStep {
     key: string;
@@ -45,7 +46,7 @@ export function buildGettingStartedSteps(
         {
             key: 'subjects',
             label: 'Add your subjects',
-            hint: 'Units and passing marks power your GWA.',
+            hint: `Units and passing marks power your ${getStandingNoun(data?.settings?.gradingSystem)}.`,
             icon: 'school',
             done: hasSubjects,
             onPress: () => router.push('/(tabs)/grades'),

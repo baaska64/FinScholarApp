@@ -67,10 +67,10 @@ export default function RootLayout() {
   }, [error]);
 
   useEffect(() => {
-    // On a fresh install we only create the Android channel and let onboarding
-    // ask for the permission in context. Everyone else keeps the old behaviour.
-    OnboardingService.isFirstRun().then((firstRun) => {
-      if (firstRun) {
+    // On a fresh install (or while onboarding is still pending after sign-in),
+    // only create the Android channel and let Slide 3 ask for permission in context.
+    OnboardingService.isIntroPendingOrFirstRun().then((pending) => {
+      if (pending) {
         NotificationService.ensureAndroidChannel();
       } else {
         NotificationService.initNotifications();
@@ -113,7 +113,7 @@ export default function RootLayout() {
   // animates out and calls back. Passing `loaded` here is what stops a slow
   // font load from leaving a faded-out splash on screen.
   if (!loaded || showSplash) {
-    return <AnimatedSplash onFinish={handleSplashFinish} ready={loaded} />;
+    return <AnimatedSplash onFinish={handleSplashFinish} ready={loaded} fontsReady={loadedNunito} />;
   }
 
   return <RootLayoutNav />;
@@ -145,7 +145,15 @@ function RootLayoutNav() {
           <SpotlightProvider>
           <Stack screenOptions={{ animation: 'slide_from_right' }}>
             <Stack.Screen name="index" options={{ headerShown: false, animation: 'none' }} />
-            <Stack.Screen name="onboarding" options={{ headerShown: false, animation: 'fade' }} />
+            <Stack.Screen
+              name="onboarding"
+              options={{
+                headerShown: false,
+                presentation: 'fullScreenModal',
+                gestureEnabled: false,
+                animation: 'slide_from_bottom',
+              }}
+            />
             <Stack.Screen name="welcome" options={{ headerShown: false, animation: 'fade' }} />
             <Stack.Screen name="login" options={{ headerShown: false, animation: 'slide_from_right' }} />
             <Stack.Screen name="(tabs)" options={{ headerShown: false, animation: 'fade' }} />

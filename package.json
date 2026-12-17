@@ -51,13 +51,17 @@
     "patch-package": "^8.0.1",
     "postinstall-postinstall": "^2.1.0",
     "sharp": "^0.35.3",
-    "typescript": "^5.3.3"
+    "typescript": "~5.9.2"
   },
   "scripts": {
     "start": "expo start",
     "android": "expo run:android",
     "ios": "expo run:ios",
     "web": "expo start --web",
+    "dev:phone": "powershell -ExecutionPolicy Bypass -File scripts/dev-android.ps1",
+    "play:verify": "node scripts/play-store-sync.mjs verify",
+    "play:sync": "node scripts/play-store-sync.mjs sync",
+    "play:sync:commit": "node scripts/play-store-sync.mjs sync --commit",
     "postinstall": "patch-package",
     "test": "node --experimental-strip-types scripts/run-tests.js"
   },

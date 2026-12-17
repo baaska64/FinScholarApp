@@ -18,6 +18,8 @@ import GroupSheet from '@/components/ledger/GroupSheet';
 import SubjectSheet, { SubjectDraft } from '@/components/ledger/SubjectSheet';
 import { getTheme, getTints, getBrand, Radius } from '@/constants/Theme';
 import { getGradeTierColor, getGradeTierLabel, getGradeTierWash } from '@/utils/gradeTiers';
+import { downscaleForAIUpload, invokeAiFunction } from '@/utils/aiImage';
+import { friendlyScanError } from '@/utils/scannerErrors';
 import { useTabBarHeight } from '@/components/CustomTabBar';
 import {
     generateId,
@@ -300,16 +302,21 @@ export default function ActiveSubjectView({ subject, system, onChange, onBack, u
             mediaTypes: ['images'],
             allowsEditing: false,
             base64: true,
-            quality: 0.8,
+            quality: 0.85,
         });
-        if (!result.canceled) {
-            setAutoConfigImage(result.assets[0].uri);
-            if (result.assets[0].base64) setAutoConfigBase64(result.assets[0].base64);
+        if (!result.canceled && result.assets?.[0]) {
+            const prepared = await downscaleForAIUpload(result.assets[0]);
+            if (prepared) {
+                setAutoConfigImage(prepared.uri);
+                setAutoConfigBase64(prepared.dataUrl);
+            } else {
+                AlertService.alert('Error', 'Could not extract image data.');
+            }
         }
     };
 
     const handleAutoConfig = async () => {
-        if (!syllabusText && !autoConfigImage) {
+        if (!syllabusText.trim() && !autoConfigImage) {
             AlertService.alert('Missing Input', 'Please provide a text prompt or upload an image of your syllabus.');
             return;
         }
@@ -323,29 +330,16 @@ export default function ActiveSubjectView({ subject, system, onChange, onBack, u
                 return;
             }
 
-            let base64Data = null;
-            if (autoConfigImage && autoConfigBase64) {
-                let mimeType = 'image/jpeg';
-                if (autoConfigImage.toLowerCase().endsWith('.png')) mimeType = 'image/png';
-                base64Data = `data:${mimeType};base64,${autoConfigBase64}`;
-            }
+            const base64Data = autoConfigImage && autoConfigBase64
+                ? (autoConfigBase64.startsWith('data:') ? autoConfigBase64 : `data:image/jpeg;base64,${autoConfigBase64}`)
+                : null;
 
-            const { data, error: funcError } = await supabase.functions.invoke('parse-syllabus', {
-                body: { textPrompt: syllabusText, base64Data },
+            const data = await invokeAiFunction<any[]>(supabase, 'parse-syllabus', {
+                textPrompt: syllabusText.trim() || undefined,
+                base64Data,
             });
 
-            if (funcError) {
-                let errMsg = funcError.message;
-                try {
-                    if (funcError.context) {
-                        const ctx = await funcError.context.json();
-                        if (ctx && ctx.error) errMsg = ctx.error;
-                    }
-                } catch (e) {}
-                throw new Error(errMsg);
-            }
-
-            if (Array.isArray(data)) {
+            if (Array.isArray(data) && data.length > 0) {
                 const addIds = (items: any[]): any[] => items.map((i) => ({
                     ...i, id: generateId(),
                     components: i.components ? addIds(i.components) : [],
@@ -362,10 +356,10 @@ export default function ActiveSubjectView({ subject, system, onChange, onBack, u
                 setAutoConfigImage(null);
                 setAutoConfigBase64(null);
             } else {
-                throw new Error('Invalid response format from AI.');
+                throw new Error('Could not extract a grading structure from that syllabus.');
             }
         } catch (error: any) {
-            AlertService.alert('AutoConfig Error', error.message || 'An unexpected error occurred.');
+            AlertService.alert('AutoConfig Error', friendlyScanError(error?.message));
         } finally {
             setIsProcessing(false);
         }
@@ -1268,6 +1262,7 @@ export default function ActiveSubjectView({ subject, system, onChange, onBack, u
                 visible={subjectSheetOpen}
                 onClose={() => setSubjectSheetOpen(false)}
                 initial={subjectDraft}
+                system={system}
                 onSave={(d) => {
                     const next = JSON.parse(JSON.stringify(subject));
                     next.name = d.name;

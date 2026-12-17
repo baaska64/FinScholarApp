@@ -136,7 +136,15 @@
           ]
         }
       ],
-      "expo-build-properties",
+      [
+        "expo-build-properties",
+        {
+          "android": {
+            "enableMinifyInReleaseBuilds": true,
+            "extraProguardRules": "-keep class com.reactnativeandroidwidget.** { *; }\n-keep class com.lalex.finscholar.widget.** { *; }"
+          }
+        }
+      ],
       "@react-native-google-signin/google-signin"
     ],
     "experiments": {

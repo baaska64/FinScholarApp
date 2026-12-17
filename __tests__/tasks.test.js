@@ -144,6 +144,24 @@ export function runTasksTests(describe, test) {
       assert.strictEqual(counts.completionPercent, 40);
     });
 
+    test('TSK3.1b This week counts unfinished work due today through seven days out, not overdue or finished', () => {
+      const counts = getTaskCounts(
+        [
+          task({ dueDate: at(2026, 8, 9) }), // overdue
+          task({ dueDate: at(2026, 8, 10) }), // today
+          task({ dueDate: at(2026, 8, 11) }), // tomorrow
+          task({ dueDate: at(2026, 8, 17) }), // seven days out
+          task({ dueDate: at(2026, 8, 18) }), // later
+          task({ status: 'submitted', dueDate: at(2026, 8, 12) }), // finished
+          task({ dueDate: null }), // undated
+        ],
+        NOW,
+      );
+      assert.strictEqual(counts.dueThisWeek, 3);
+      assert.strictEqual(counts.overdue, 1);
+      assert.strictEqual(counts.dueToday, 1);
+    });
+
     test('TSK3.2 A submitted task that is past its date is not counted as overdue', () => {
       const counts = getTaskCounts([task({ status: 'submitted', dueDate: at(2020, 0, 1) })], NOW);
       assert.strictEqual(counts.overdue, 0);

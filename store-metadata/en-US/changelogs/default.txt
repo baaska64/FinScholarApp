@@ -1,0 +1,6 @@
+• Redesigned onboarding & first-run dashboard for a faster, cleaner setup
+• Rebuilt Schedule tab with Today agenda, zoomable Week grid, drag-to-edit blocks, and lock-screen timetable export
+• Smarter Attendance tracker with absence budgets and logged-hours accuracy
+• Upgraded Flashcards with FSRS-6 scheduling, cloze & image occlusion cards
+• Crisp new neutral-graphite Dark Mode + Light/Dark/Auto theme selector
+• 5 refreshed Android home-screen widgets + faster offline sync

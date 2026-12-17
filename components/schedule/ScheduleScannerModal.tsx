@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useRef } from 'react';
-import { View, Text, TouchableOpacity, Modal, ActivityIndicator, useColorScheme, TextInput, Image, Animated, Easing, ScrollView } from 'react-native';
+import { View, Text, TouchableOpacity, Modal, ActivityIndicator, TextInput, Image, Animated, Easing, ScrollView } from 'react-native';
+import { useColorScheme } from 'nativewind';
 import { Ionicons } from '@expo/vector-icons';
 import * as ImagePicker from 'expo-image-picker';
 import * as ImageManipulator from 'expo-image-manipulator';
@@ -31,7 +32,7 @@ const delay = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 type ScanMode = 'ai' | 'device';
 
 export default function ScheduleScannerModal({ visible, onClose, onApply, isPremium = true, onRequestPremium }: any) {
-    const colorScheme = useColorScheme();
+    const { colorScheme } = useColorScheme();
     const isDark = colorScheme === 'dark';
     const theme = getTheme(isDark);
     const tints = getTints(isDark);

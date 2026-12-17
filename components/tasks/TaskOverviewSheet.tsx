@@ -1,5 +1,6 @@
 import React from 'react';
-import { View, Text, Image } from 'react-native';
+import { View, Text } from 'react-native';
+import FinPose, { type FinPoseName } from '@/components/ui/FinPose';
 import { Ionicons } from '@expo/vector-icons';
 import { useColorScheme } from 'nativewind';
 import KeyboardSheet from '@/components/ui/KeyboardSheet';
@@ -45,15 +46,11 @@ export default function TaskOverviewSheet({ visible, onClose, counts, termLabel 
                                 ? `${counts.dueToday} due today. One at a time.`
                                 : 'Plenty of runway. Pick one and start.';
 
-    // `happy` when there is nothing left to do, `studying` while work remains,
-    // `sleeping` before there is any. Fin reacts to the real state rather than
-    // being an ornament.
-    const mascot =
-        counts.total === 0
-            ? require('../../assets/images/sleeping.png')
-            : counts.completionPercent === 100
-                ? require('../../assets/images/happy.png')
-                : require('../../assets/images/studying.png');
+    // Cheering when there is nothing left to do, thinking while work remains,
+    // resting before there is any. Fin reacts to the real state rather than
+    // being an ornament. On-model poses only (see `FinPose`).
+    const pose: FinPoseName =
+        counts.total === 0 ? 'rest' : counts.completionPercent === 100 ? 'cheer' : 'think';
 
     const tiles: { label: string; value: number; tint: { fill: string; line: string; ink: string } }[] = [
         { label: 'To do', value: counts.pending, tint: tints.tasks },
@@ -83,7 +80,9 @@ export default function TaskOverviewSheet({ visible, onClose, counts, termLabel 
                     borderColor: tints.tasks.line,
                 }}
             >
-                <Image source={mascot} style={{ width: 76, height: 76, marginRight: 12 }} resizeMode="contain" />
+                <View style={{ width: 76, height: 76, marginRight: 12, alignItems: 'center', justifyContent: 'center' }}>
+                    <FinPose pose={pose} height={72} />
+                </View>
                 <View style={{ flex: 1 }}>
                     <Text style={{ fontFamily: 'Nunito_900Black', fontSize: 26, color: tints.tasks.ink }}>
                         {`${counts.completionPercent}%`}

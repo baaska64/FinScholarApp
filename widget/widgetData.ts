@@ -14,6 +14,8 @@
 
 import { Calculator } from '../utils/calculator';
 import { readUngradedMode } from '../utils/gradeEntry';
+import { getStandingLabel } from '../utils/gradeTiers';
+import { summarizeAttendance } from '../utils/attendanceModel';
 
 const DAY_LABELS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
 const MONTH_LABELS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
@@ -445,65 +447,14 @@ function buildTasks(subjects: any[], nowMs: number, limit: number): WidgetTaskDa
 
 // ── Stats ─────────────────────────────────────────────────────────────────────
 
-/** Longest span the attendance sweep will walk, so a mistyped year cannot hang the update. */
-const MAX_TERM_DAYS = 400;
-
 /**
- * Attendance as a share of hours actually sat, matching the dashboard: sessions
- * still unmarked a week after the fact count as absent, cancelled ones drop out
- * of the denominator entirely.
+ * Attendance from the shared model (`utils/attendanceModel`), so the widget,
+ * the dashboard and the schedule tab report the same number: a share of the
+ * hours the student has logged, where an unlogged class is not an absence.
  */
 function computeAttendance(sem: any, now: Date): { pct: number; hasData: boolean } {
-  const classes = Array.isArray(sem?.classes) ? sem.classes.filter(isValidClass) : [];
-  if (classes.length === 0) return { pct: 100, hasData: false };
-
-  const startMs = parseSemDate(sem?.startDate);
-  const endMs = parseSemDate(sem?.endDate);
-  if (isNaN(startMs) || isNaN(endMs)) return { pct: 100, hasData: false };
-
-  const attendanceLog = sem?.attendanceLog || {};
-  const end = new Date(endMs);
-  end.setHours(23, 59, 59, 999);
-  const limitDate = now < end ? now : end;
-  const oneWeekAgo = new Date(now.getTime() - 7 * 24 * 60 * 60 * 1000);
-
-  let totalConductedHours = 0;
-  let attendedHours = 0;
-  let days = 0;
-
-  for (const d = new Date(startMs); d <= limitDate && days < MAX_TERM_DAYS; d.setDate(d.getDate() + 1)) {
-    days++;
-    const dayIdx = dayIndexOf(d);
-    const dateStr = localDateString(d);
-
-    for (const cls of classes) {
-      if (cls.day !== dayIdx) continue;
-
-      const logEntry = attendanceLog[`${dateStr}_${cls.id}`];
-      let status = 'pending';
-      let isManual = false;
-      if (typeof logEntry === 'boolean') {
-        status = logEntry ? 'present' : 'pending';
-      } else if (logEntry) {
-        status = logEntry.status || 'pending';
-        isManual = Boolean(logEntry.isManual);
-      }
-
-      const sessionDate = new Date(d);
-      const startHour = Number(cls.startHour) || 0;
-      sessionDate.setHours(Math.floor(startHour), (startHour % 1) * 60, 0, 0);
-      if (sessionDate >= now) continue;
-
-      if (!isManual && status === 'pending' && sessionDate < oneWeekAgo) status = 'absent';
-      if (status === 'cancelled') continue;
-
-      totalConductedHours += safeDuration(cls.duration);
-      if (status === 'present') attendedHours += safeDuration(cls.duration);
-    }
-  }
-
-  if (totalConductedHours === 0) return { pct: 100, hasData: false };
-  return { pct: Math.min(100, Math.max(0, Math.round((attendedHours / totalConductedHours) * 100))), hasData: true };
+  const { overall } = summarizeAttendance(sem, now);
+  return overall.pct === null ? { pct: 100, hasData: false } : { pct: overall.pct, hasData: true };
 }
 
 function computeTerm(sem: any, now: Date): { pct: number; caption: string } {
@@ -528,20 +479,21 @@ function computeTerm(sem: any, now: Date): { pct: number; caption: string } {
 }
 
 function computeGrade(sem: any, system: string, ungraded: string = 'zero'): { value: string; caption: string } {
+  const caption = system === 'PERCENT' ? 'Term average' : `Term ${getStandingLabel(system)}`;
   try {
     const res = Calculator.calculateSemester(sem, system, ungraded);
     if (system === 'PERCENT') {
       return {
         value: res.percent > 0 ? `${res.percent.toFixed(1)}%` : '--',
-        caption: 'Term average',
+        caption,
       };
     }
     return {
       value: res.equivalent > 0 ? res.equivalent.toFixed(2) : '--',
-      caption: 'Term GWA',
+      caption,
     };
   } catch {
-    return { value: '--', caption: 'Term GWA' };
+    return { value: '--', caption };
   }
 }
 

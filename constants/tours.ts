@@ -45,8 +45,11 @@ export const MAIN_TOUR: SpotlightStep[] = [
         targetId: SPOTLIGHT_IDS.homeTerm,
         icon: 'calendar',
         shape: 'pill',
-        title: 'Start with your term',
-        body: 'Every subject, class, grade and task belongs to a term. Tap here to create one or switch between them.',
+        // Worded for both entry states: most students arrive with the term the
+        // intro just made (this anchors on the app-bar switcher), while one who
+        // skipped the intro sees the "set up my term" button here instead.
+        title: 'Your term lives here',
+        body: 'Every subject, class, grade and task belongs to a term. Tap here to set one up, switch terms or add another.',
     },
     {
         id: 'grades',
@@ -124,8 +127,9 @@ export const CALENDAR_TOUR: SpotlightStep[] = [
         targetId: SPOTLIGHT_IDS.calendarImport,
         icon: 'sparkles',
         shape: 'circle',
-        title: 'Import your school calendar',
-        body: 'Scan the academic calendar your school published and Fin will pull out enrollment, deadlines and exam weeks for you.',
+        // Points at the app-bar +, which opens add / scan / term dates.
+        title: 'Add or import your dates',
+        body: 'Tap + to add an exam or holiday, or scan the academic calendar your school published and Fin pulls out enrollment, deadlines and exam weeks for you.',
     },
 ];
 
@@ -135,7 +139,7 @@ export const TASKS_TOUR: SpotlightStep[] = [
         targetId: SPOTLIGHT_IDS.tasksAdd,
         icon: 'add',
         title: 'Add your first task',
-        body: 'Give it a due date and a priority. Anything urgent is pulled onto your dashboard automatically.',
+        body: 'Tap + to add an assignment, quiz or exam with a due date. Anything urgent shows up on the scoreboard and your dashboard automatically.',
     },
 ];
 

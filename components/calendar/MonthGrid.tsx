@@ -40,13 +40,14 @@ const CHIP_UNIT = 15;
 const MIN_ROW = 54;
 
 /**
- * The month, as a full-bleed calendar grid.
+ * The month, as a ruled calendar grid that sits inside the screen's month card.
  *
- * **Tall ruled cells, edge to edge.** The grid is the page: it takes most of
- * the viewport, its hairlines run to both screen edges, and each cell has room
- * for the day number plus up to four named chips. A compact grid in a rounded
- * card reads as a date picker bolted above a list; a full-bleed lattice reads
- * as a calendar, which is the whole point of the screen.
+ * **Ruled cells, inside a card.** It used to run full-bleed, edge to edge on a
+ * white strip, which was the one surface in the app that was not a card on the
+ * page — the calendar read as a different product from the tabs around it. It
+ * now draws only its inner hairlines (no outer frame, no last-row rule) and the
+ * card supplies the edge, radius and lip. Cells are still tall enough for the
+ * day number plus two named chips, so it reads as a calendar, not a date picker.
  *
  * ## Two layout rules that are load-bearing
  *
@@ -116,7 +117,7 @@ export default function MonthGrid({
         }),
     ).current;
 
-    const rowHeight = height ? Math.max(MIN_ROW, height / weeks.length) : 62;
+    const rowHeight = height ? Math.max(MIN_ROW, height / weeks.length) : 56;
     // A taller row earns another chip slot rather than more blank space.
     const chipSlots = Math.max(1, Math.min(4, Math.floor((rowHeight - 26) / CHIP_UNIT)));
 
@@ -144,7 +145,7 @@ export default function MonthGrid({
                 ))}
             </View>
 
-            <View style={{ borderTopWidth: 1, borderTopColor: gridLine, backgroundColor: theme.surface }}>
+            <View style={{ borderTopWidth: 1, borderTopColor: gridLine }}>
                 {weeks.map((week, wi) => (
                     <View key={week[0].key} style={{ flexDirection: 'row' }}>
                         {week.map((cell, ci) => (
@@ -157,6 +158,7 @@ export default function MonthGrid({
                                 isSelected={cell.key === selectedKey}
                                 outsideTerm={knowsTerm && (cell.key < termStartKey! || cell.key > termEndKey!)}
                                 isLastColumn={ci === 6}
+                                isLastRow={wi === weeks.length - 1}
                                 gridLine={gridLine}
                                 selectionWash={isDark ? 'rgba(129,140,248,0.16)' : '#e9ebfa'}
                                 taskFill={tints.tasks.fill}
@@ -181,6 +183,7 @@ interface DayCellProps {
     isSelected: boolean;
     outsideTerm: boolean;
     isLastColumn: boolean;
+    isLastRow: boolean;
     gridLine: string;
     selectionWash: string;
     taskFill: string;
@@ -200,6 +203,7 @@ const DayCell = React.memo(function DayCell({
     isSelected,
     outsideTerm,
     isLastColumn,
+    isLastRow,
     gridLine,
     selectionWash,
     taskFill,
@@ -230,7 +234,7 @@ const DayCell = React.memo(function DayCell({
                 paddingTop: 4,
                 paddingHorizontal: 3,
                 borderRightWidth: isLastColumn ? 0 : 1,
-                borderBottomWidth: 1,
+                borderBottomWidth: isLastRow ? 0 : 1,
                 borderColor: gridLine,
                 backgroundColor: isSelected ? selectionWash : 'transparent',
             }}

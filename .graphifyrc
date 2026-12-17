@@ -1,0 +1,4 @@
+# Graphify project settings for FinScholar
+# Keep query output compact and focused for low-token agent lookups
+query_budget=1800
+query_depth=2

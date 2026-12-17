@@ -1,7 +1,8 @@
 import React from 'react';
-import { View, Text } from 'react-native';
+import { View, Text, TouchableOpacity } from 'react-native';
+import { Ionicons } from '@expo/vector-icons';
 import { useColorScheme } from 'nativewind';
-import { getTheme } from '@/constants/Theme';
+import { getTheme, getTints, Radius } from '@/constants/Theme';
 import {
     parseDateKey,
     relativeDayLabel,
@@ -50,6 +51,7 @@ export default function DayPanel({
     const { colorScheme } = useColorScheme();
     const isDark = colorScheme === 'dark';
     const theme = getTheme(isDark);
+    const tints = getTints(isDark);
 
     const date = parseDateKey(dateKey);
     const relative = relativeDayLabel(dateKey, today);
@@ -100,10 +102,11 @@ export default function DayPanel({
 
     return (
         <View>
-            {/* Day header — the one place the full date is spelled out.
-                Adding lives on the screen's floating action button, so this
-                header carries no control of its own. */}
-            <View style={{ paddingBottom: 10 }}>
+            {/* Day header — the one place the full date is spelled out, and the
+                one-tap way to add to this day (the screen has no floating
+                button; its app-bar + opens the wider add/scan sheet). */}
+            <View style={{ paddingBottom: 10, flexDirection: 'row', alignItems: 'center' }}>
+                <View style={{ flex: 1 }}>
                 <View style={{ flexDirection: 'row', alignItems: 'baseline' }}>
                     <Text
                         accessibilityRole="header"
@@ -128,14 +131,34 @@ export default function DayPanel({
                 <Text style={{ fontFamily: 'Nunito_400Regular', fontSize: 11.5, color: theme.textTertiary, marginTop: 1 }}>
                     {summary}
                 </Text>
+                </View>
+                <TouchableOpacity
+                    onPress={onAddEvent}
+                    activeOpacity={0.75}
+                    accessibilityRole="button"
+                    accessibilityLabel={`Add an event on ${date ? date.toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric' }) : 'this day'}`}
+                    hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+                    style={{
+                        flexDirection: 'row',
+                        alignItems: 'center',
+                        gap: 3,
+                        height: 30,
+                        paddingHorizontal: 11,
+                        borderRadius: Radius.full,
+                        backgroundColor: tints.schedule.fill,
+                        borderWidth: 1,
+                        borderColor: tints.schedule.line,
+                    }}
+                >
+                    <Ionicons name="add" size={14} color={tints.schedule.ink} />
+                    <Text style={{ fontFamily: 'Nunito_800ExtraBold', fontSize: 12, color: tints.schedule.ink }}>Add</Text>
+                </TouchableOpacity>
             </View>
 
             {isEmpty && (
                 <QuietState
                     icon="partly-sunny-outline"
                     text="Nothing on this day — free time."
-                    actionLabel="Add event"
-                    onAction={onAddEvent}
                 />
             )}
 

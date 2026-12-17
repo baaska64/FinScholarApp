@@ -553,6 +553,53 @@ export function upcomingItems(items: CalendarItem[], today: Date = new Date(), l
     return typeof limit === 'number' ? future.slice(0, limit) : future;
 }
 
+export interface CalendarFocus {
+    /** The soonest item still ahead, or null when nothing is. */
+    next: CalendarItem | null;
+    /** Whole days from today to `next`; 0 is today. */
+    daysAway: number | null;
+    /** Items still ahead in the next seven days, today included. */
+    weekCount: number;
+}
+
+/**
+ * Everything still ahead, soonest first: the "Coming up" row. Finished tasks
+ * are not coming up, and neither is a timed item earlier today — the row would
+ * otherwise lead with a deadline that has already passed.
+ */
+export function comingUpItems(items: CalendarItem[], today: Date = new Date(), limit?: number): CalendarItem[] {
+    const todayKey = toDateKey(today);
+    const nowMinutes = today.getHours() * 60 + today.getMinutes();
+    const ahead = upcomingItems(items, today).filter(item => {
+        if (item.kind === 'task' && (item.status === 'submitted' || item.status === 'graded')) return false;
+        if (item.dateKey === todayKey && item.minutes !== null && item.minutes < nowMinutes) return false;
+        return true;
+    });
+    return typeof limit === 'number' ? ahead.slice(0, limit) : ahead;
+}
+
+/** The next thing coming and how busy the coming week is. */
+export function getCalendarFocus(items: CalendarItem[], today: Date = new Date()): CalendarFocus {
+    const todayKey = toDateKey(today);
+    const weekEndKey = toDateKey(addDays(today, 6));
+    const ahead = comingUpItems(items, today);
+    const next = ahead[0] ?? null;
+    return {
+        next,
+        daysAway: next ? daysBetweenKeys(todayKey, next.dateKey) : null,
+        weekCount: ahead.filter(item => item.dateKey <= weekEndKey).length,
+    };
+}
+
+/** "today", "tomorrow", "in 3 days", "next week", "in 5 weeks" — for "Next up · …". */
+export function describeDaysAway(days: number): string {
+    if (days <= 0) return 'today';
+    if (days === 1) return 'tomorrow';
+    if (days < 7) return `in ${days} days`;
+    if (days < 14) return 'next week';
+    return `in ${Math.round(days / 7)} weeks`;
+}
+
 /** Items dated before today, most recent first. */
 export function pastItems(items: CalendarItem[], today: Date = new Date()): CalendarItem[] {
     const todayKey = toDateKey(today);

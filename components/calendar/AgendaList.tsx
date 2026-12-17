@@ -1,5 +1,5 @@
 import React, { useMemo } from 'react';
-import { View, Text, SectionList } from 'react-native';
+import { View, Text } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { useColorScheme } from 'nativewind';
 import { getTheme, Radius } from '@/constants/Theme';
@@ -26,9 +26,6 @@ interface AgendaListProps {
     onEditEvent?: (item: CalendarItem) => void;
     onDeleteEvent?: (item: CalendarItem) => void;
     onPressTask?: (item: CalendarItem) => void;
-    bottomPadding: number;
-    ListHeaderComponent?: React.ReactElement | null;
-    ListEmptyComponent?: React.ReactElement | null;
 }
 
 /**
@@ -36,10 +33,14 @@ interface AgendaListProps {
  *
  * The screen previously had no such view — the only list was the active
  * semester's events, unsectioned, so "what is coming up" meant reading a month
- * grid one square at a time. Section headers stick, so the date a row belongs
- * to stays on screen while scrolling through a long term. Rows use the same
- * time-gutter-plus-block anatomy as the day panel, so the two lenses read as
- * one product.
+ * grid one square at a time. Rows use the same time-gutter-plus-block anatomy as
+ * the day panel, so the two lenses read as one product.
+ *
+ * It renders plain views into the screen's own scroll, the way Schedule's lists
+ * do: the band scrolls away and the view switch stays pinned. It was a
+ * `SectionList` with sticky date headers, but a list that owns its scroll
+ * cannot sit under a band in the same page, and a term's worth of dated items
+ * is a few dozen rows, not enough to need virtualising.
  */
 export default function AgendaList({
     items,
@@ -53,9 +54,6 @@ export default function AgendaList({
     onEditEvent,
     onDeleteEvent,
     onPressTask,
-    bottomPadding,
-    ListHeaderComponent,
-    ListEmptyComponent,
 }: AgendaListProps) {
     const { colorScheme } = useColorScheme();
     const isDark = colorScheme === 'dark';
@@ -69,19 +67,9 @@ export default function AgendaList({
         return keys.map(key => ({ key, title: key, data: grouped[key] }));
     }, [items, reversed]);
 
-    return (
-        <SectionList
-            sections={sections}
-            keyExtractor={item => `${item.kind}-${item.id}-${item.dateKey}`}
-            stickySectionHeadersEnabled
-            showsVerticalScrollIndicator={false}
-            keyboardShouldPersistTaps="handled"
-            contentContainerStyle={{ paddingBottom: bottomPadding, paddingHorizontal: 14 }}
-            ListHeaderComponent={ListHeaderComponent}
-            ListEmptyComponent={ListEmptyComponent}
-            renderSectionHeader={({ section }) => {
-                const isToday = section.key === todayKey;
-                const date = parseDateKey(section.key);
+    const renderSectionHeader = (sectionKey: string) => {
+                const isToday = sectionKey === todayKey;
+                const date = parseDateKey(sectionKey);
                 return (
                     <View
                         style={{
@@ -128,12 +116,13 @@ export default function AgendaList({
                         >
                             {date ? date.toLocaleDateString('en-US', { month: 'long', year: 'numeric' }) : ''}
                             {'  ·  '}
-                            {relativeDayLabel(section.key, today)}
+                            {relativeDayLabel(sectionKey, today)}
                         </Text>
                     </View>
                 );
-            }}
-            renderItem={({ item }) =>
+    };
+
+    const renderItem = (item: CalendarItem) =>
                 item.kind === 'task' ? (
                     item.minutes === null ? (
                         <AllDayChip item={item} showTerm={showTerm} onPress={() => onPressTask?.(item)} />
@@ -151,9 +140,19 @@ export default function AgendaList({
                         onEdit={onEditEvent ? () => onEditEvent(item) : undefined}
                         onDelete={onDeleteEvent ? () => onDeleteEvent(item) : undefined}
                     />
-                )
-            }
-        />
+                );
+
+    return (
+        <View>
+            {sections.map(section => (
+                <View key={section.key}>
+                    {renderSectionHeader(section.key)}
+                    {section.data.map(item => (
+                        <React.Fragment key={`${item.kind}-${item.id}-${item.dateKey}`}>{renderItem(item)}</React.Fragment>
+                    ))}
+                </View>
+            ))}
+        </View>
     );
 }
 

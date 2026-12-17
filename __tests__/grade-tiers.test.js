@@ -1,5 +1,13 @@
 import assert from 'node:assert';
-import { getGradeTier, getGradeTierColor, getGradeTierLabel, getGradeTierWash, tierBreakdown } from '../utils/gradeTiers.ts';
+import {
+  getGradeTier,
+  getGradeTierColor,
+  getGradeTierLabel,
+  getGradeTierWash,
+  getStandingLabel,
+  getStandingNoun,
+  tierBreakdown,
+} from '../utils/gradeTiers.ts';
 
 export function runGradeTierTests(describe, test) {
   describe('Grade Tiers Suite 1: Band boundaries', () => {
@@ -84,6 +92,21 @@ export function runGradeTierTests(describe, test) {
       assert.strictEqual(w.fill, 'rgba(22,163,74,0.1)');
       assert.strictEqual(w.line, 'rgba(22,163,74,0.26)');
       assert.match(getGradeTierWash(0, true).fill, /^rgba\(\d+,\d+,\d+,0\.16\)$/);
+    });
+
+    test('GT3.4 Standing labels adapt GWA vs GPA vs Avg to the active grading system', () => {
+      assert.strictEqual(getStandingLabel('1_IS_BEST'), 'GWA');
+      assert.strictEqual(getStandingLabel('4_IS_BEST'), 'GPA');
+      assert.strictEqual(getStandingLabel('5_IS_BEST'), 'GPA');
+      assert.strictEqual(getStandingLabel('PERCENT'), 'Avg');
+      assert.strictEqual(getStandingLabel(undefined), 'GWA');
+      assert.strictEqual(getStandingLabel('UNKNOWN'), 'GWA');
+
+      assert.strictEqual(getStandingNoun('1_IS_BEST'), 'GWA');
+      assert.strictEqual(getStandingNoun('4_IS_BEST'), 'GPA');
+      assert.strictEqual(getStandingNoun('5_IS_BEST'), 'GPA');
+      assert.strictEqual(getStandingNoun('PERCENT'), 'average');
+      assert.strictEqual(getStandingNoun(null), 'GWA');
     });
   });
 }

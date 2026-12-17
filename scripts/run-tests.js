@@ -203,6 +203,9 @@ async function run() {
     const { runThemeTests } = await import('../__tests__/theme.test.js');
     runThemeTests(harness.describe, harness.test);
 
+    const { runScheduleModelTests } = await import('../__tests__/schedule-model.test.js');
+    runScheduleModelTests(harness.describe, harness.test);
+
   } catch (err) {
     console.error(`\n${RED}Fatal runner error:${RESET}`, err);
     process.exit(1);
