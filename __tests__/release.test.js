@@ -75,6 +75,14 @@ export function runReleaseTests(describe, test) {
       assert.strictEqual(releaseFor('0.0.1'), LATEST_RELEASE, 'An unlisted version shows the newest notes');
       assert.strictEqual(releaseFor(''), LATEST_RELEASE);
     });
+
+    test('2.4 Play Store release notes fit the 500-character limit', () => {
+      // Play rejects the whole edit when "What's new" is over 500 characters,
+      // and `play-store-sync.mjs release-notes --commit` would fail at upload.
+      const notes = readFileSync(new URL('../store-metadata/en-US/changelogs/default.txt', import.meta.url), 'utf8');
+      assert(notes.trim().length > 0, 'Store release notes are empty');
+      assert(notes.length <= 500, `Store release notes are ${notes.length} characters (max 500)`);
+    });
   });
 
   describe('Release Suite 3: Update prompt version comparison', () => {
