@@ -30,6 +30,7 @@ export default function PremiumPaywallModal({
     const [monthlyPackage, setMonthlyPackage] = useState<PurchasesPackage | null>(null);
     const [annualPackage, setAnnualPackage] = useState<PurchasesPackage | null>(null);
     const [isEarlyBird, setIsEarlyBird] = useState(false);
+    const [earlyBirdSpots, setEarlyBirdSpots] = useState<number | null>(null);
     const [checkingStatus, setCheckingStatus] = useState(true);
     const [selectedPlan, setSelectedPlan] = useState<'annual' | 'monthly'>('annual');
     const router = useRouter();
@@ -54,10 +55,13 @@ export default function PremiumPaywallModal({
                     const { data: { user } } = await supabase.auth.getUser();
                     if (!user) return;
                     
-                    // Get the 50 oldest profiles
-                    const { data } = await supabase.from('profiles').select('id').order('created_at', { ascending: true }).limit(50);
-                    if (data && data.some(p => p.id === user.id)) {
-                        setIsEarlyBird(true);
+                    // Lifetime Premium for the first 150 users. Asked of the server:
+                    // reading "the oldest profiles" here only ever returned the
+                    // caller's own row (RLS), so everyone looked eligible.
+                    const { data: spots, error } = await supabase.rpc('early_bird_spots_left');
+                    if (!error && typeof spots === 'number') {
+                        setEarlyBirdSpots(spots);
+                        setIsEarlyBird(spots > 0);
                     }
                 } catch (e) {
                     console.error("Early bird check failed", e);
@@ -199,7 +203,7 @@ export default function PremiumPaywallModal({
                                             </View>
                                             <Text className="text-emerald-300 font-extrabold text-center text-lg mb-2">EARLY BIRD OFFER</Text>
                                             <Text className="text-white text-center font-medium">
-                                                You are one of our first 50 users! You have been granted a FREE lifetime Fin Premium upgrade.
+                                                The first 150 FinScholar users get Fin Premium free for life{earlyBirdSpots != null ? ` — ${earlyBirdSpots} spot${earlyBirdSpots === 1 ? '' : 's'} left` : ''}. Claim yours now.
                                             </Text>
                                         </View>
                                         

@@ -1,101 +1,96 @@
-# FinScholar Session Handoff (2026-12-17)
+# FinScholar Session Handoff (2026-12-18)
 
-Complete pickup note & workflow runbook for the next session. Everything below is implemented, committed cleanly to git (zero AI commit attribution), verified (`npx tsc --noEmit` clean, **840 tests** passing), documented in [APP_CONTEXT.md](../APP_CONTEXT.md), and AST-indexed in `graphify-out/graph.json`.
-
----
-
-## 1. Completed & Verified
-
-### A. Full UI & Navigation Overhaul (All 6 Tabs + Brand Entry Flow)
-Every main tab and entry screen is now aligned on FinScholar's Brand Azure (`getBrand`) + Neutral-Graphite Dark Mode (`getTheme`) + Tactile Bento language:
-
-- **Entry Flow & Post-Login Onboarding Gate:**
-  - [components/AnimatedSplash.tsx](../components/AnimatedSplash.tsx) & [app/_layout.tsx](../app/_layout.tsx): Seamless `#3991f6` → `#1c5ed0` Brand Azure morph, `fontsReady`-gated Nunito wordmark, `1050ms` floor.
-  - [app/welcome.tsx](../app/welcome.tsx) & [app/login.tsx](../app/login.tsx): Curved Brand Azure hero + one-tap Google Sign-In ([components/auth/useGoogleSignIn.ts](../components/auth/useGoogleSignIn.ts), [GoogleIcon.tsx](../components/auth/GoogleIcon.tsx)) + offline guest entry + Tactile Bento email Sign In/Sign Up.
-  - **Post-Login Gate ([app/index.tsx](../app/index.tsx), [app/(tabs)/_layout.tsx](../app/(tabs)/_layout.tsx), [services/OnboardingService.ts](../services/OnboardingService.ts), [utils/onboardingProgress.ts](../utils/onboardingProgress.ts), [components/spotlight/useScreenTour.ts](../components/spotlight/useScreenTour.ts)):** Fresh installs now route `Splash → Welcome/Login → /(tabs)` first, and `useIntroGate()` presents `/onboarding` (`fullScreenModal`) only once inside the app. `@onboarding_pending_v1` is classified once at boot so signing in (and downloading a cloud ledger) or relaunching mid-intro preserves the pending state while upgrading users skip onboarding and tours. `useScreenTour` gates on `introState === 'done'` and re-arms on focus; Settings replay uses `replay=1` without resetting flags.
-  - **Duolingo-Style Interactive Onboarding ([app/onboarding.tsx](../app/onboarding.tsx)):** Interactive flow (`hello → grading scale → quick term setup (only if none) → reminders → "What first?"` deep-linking to Schedule scan or Grades add-subject via `?action=`), backed by on-model Fin poses (`fin-hero-2d.png`, `fin-think.png`, `fin-point.png`, `fin-cheer.png`) and tests `O4.x–O6.x`. Verified on RMX1971 in light mode.
-- **Calendar Tab Rework ([app/(tabs)/calendar.tsx](../app/(tabs)/calendar.tsx)):**
-  - Option A ("week ribbon" band, ~27% height, rounded bottom) combined with Option B's swipeable **"Coming up"** cards.
-  - Added [components/calendar/CalendarBand.tsx](../components/calendar/CalendarBand.tsx), [components/calendar/ComingUp.tsx](../components/calendar/ComingUp.tsx), and `comingUpItems` / `getCalendarFocus` / `describeDaysAway` in [utils/calendarModel.ts](../utils/calendarModel.ts) (tests `CAL10.x`).
-  - `MonthGrid` sits inside a rounded card; `AgendaList` scrolls inside the page scroll under the pinned Month/Agenda switch; removed `MonthStrip` and the floating `+` FAB (app-bar `+` opens Add Event / Scan Calendar / Term Dates action sheet). Verified on RMX1971 in light mode.
-- **Tasks Tab Rework ([app/(tabs)/requirements.tsx](../app/(tabs)/requirements.tsx)):**
-  - Option A ("scoreboard") with brand app bar + header `+` (FAB removed), [components/tasks/TaskScoreboard.tsx](../components/tasks/TaskScoreboard.tsx) (Overdue / Due today / This week + done-rate line), docked [components/tasks/FocusBar.tsx](../components/tasks/FocusBar.tsx) straddling the band edge, and pinned status chips/filters.
-  - Fixed `FocusBar` mid-press see-through glitch by switching `TouchableOpacity` opacity fade to `AnimatedPressable` (`scaleTo={0.98}`, solid background). Verified on RMX1971 in dark mode.
-- **Shared On-Model Fin Component ([components/ui/FinPose.tsx](../components/ui/FinPose.tsx)):**
-  - Centralizes cropped on-model Fin poses (`wave`, `think`, `point`, `cheer`, `puzzled`, `rest`) backed by `fin-hero-2d.png`, `fin-think.png`, `fin-point.png`, `fin-cheer.png`, `fin-puzzled.png`, and `fin-rest.png`.
-  - Wired into Onboarding, Tasks empty states, `FocusBar`, `FocusSheet`, and `TaskOverviewSheet`.
-- **Keyboard Sheet Fixes ([components/ui/useKeyboardOpen.ts](../components/ui/useKeyboardOpen.ts), [components/ui/KeyboardSheet.tsx](../components/ui/KeyboardSheet.tsx), [components/ledger/SubjectSheet.tsx](../components/ledger/SubjectSheet.tsx)):**
-  - Fixed shared `KeyboardSheet` staying lifted with tab bar showing after the keyboard closes on Android, and made Grades' "New subject" sheet keyboard-aware. Verified on RMX1971.
-- **Settings / Profile Rework ([app/(tabs)/profile.tsx](../app/(tabs)/profile.tsx)):** Brand Azure `HeroBackdrop` band, straddling Cloud Backup / Sync Now card, domain-tinted Tactile Bento groups, and upgraded Priority Window & Widget Gallery modals.
-- **Schedule Overhaul & Term Switcher:** Reworked `TermSwitcherSheet`, added no-term scanner guard, and rebuilt Schedule (Today/Week/Attendance/Poster export).
-
-### B. Google Play Store Automation (Verified Live)
-- **Dedicated Service Account:** `play-automation@gen-lang-client-0689315991.iam.gserviceaccount.com` in GCP project `FinApp` (`gen-lang-client-0689315991`), separate from RevenueCat's account. Scoped strictly to `FinScholar (com.lalex.finscholar)` in Play Console with Release + Testing Tracks + Store Presence permissions.
-- **Local Key:** `google-play-key.json` in repo root (**gitignored** via `.gitignore`, never commit; active key ID `513d8d5d0728`).
-- **EAS Submit ([eas.json](../eas.json)):**
-  - `production`: `track: "production"`, `releaseStatus: "draft"` (staged safely before rollout)
-  - `internal`: `track: "internal"`, `releaseStatus: "completed"`
-- **Play Developer API v3 Sync CLI ([scripts/play-store-sync.mjs](../scripts/play-store-sync.mjs)):**
-  - `npm run play:verify` — read-only live audit of listing, images, and tracks (verified OK).
-  - `npm run play:sync` — dry-run validation (`edits.validate`, verified `[DRY-RUN OK]`).
-  - `node scripts/play-store-sync.mjs sync --images --commit` — pushes copy + `store-metadata/en-US/images/{featureGraphic,phoneScreenshots}/`.
-  - `node scripts/play-store-sync.mjs release-notes --track production --commit` — applies `store-metadata/en-US/changelogs/default.txt`.
-- **Metadata Source ([store-metadata/en-US/](../store-metadata/en-US/)):** Global English `title.txt`, `short_description.txt`, `full_description.txt`, and `changelogs/default.txt`.
-
-### C. Pre-Release Compliance & AI Backend (Verified Live on Supabase)
-- **R8 / ProGuard ([app.json](../app.json)):** Enabled `android.enableMinifyInReleaseBuilds: true` with `extraProguardRules` keeping `com.reactnativeandroidwidget.**` and `com.lalex.finscholar.widget.**`. `enableShrinkResourcesInReleaseBuilds` stays omitted so AGP doesn't strip Metro `require()` PNGs.
-- **Global Standing Labels ([utils/gradeTiers.ts](../utils/gradeTiers.ts)):** `getStandingLabel(system)` / `getStandingNoun(system)` wired across Dashboard, Grades, Onboarding, Getting Started, and Widgets.
-- **Supabase Project:** `rkoeciiwqolgcjduhdqz` (`https://rkoeciiwqolgcjduhdqz.supabase.co`, `ACTIVE_HEALTHY`, official `supabase_mcp` connected; free tier pauses after ~7 days idle).
-- **AI Edge Functions ([supabase/functions/](../supabase/functions/)) Deployed Live:** `parse-schedule` (v31), `parse-syllabus` (v24), `parse-calendar` (v7) using resilient Gemini 3.x fallback chain (`gemini-3.1-flash-lite` → `gemini-3.5-flash-lite` → `gemini-3.6-flash` → `gemini-3.5-flash` → `gemini-flash-latest`) with `thinkingConfig.thinkingLevel`, `temperature: 0`, and 18s per-model timeout. Shared client helper in [utils/aiImage.ts](../utils/aiImage.ts).
+Pickup note & runbook for the next session. Everything below is committed on branch **`v1.1.0-overhaul`** (not pushed; zero AI attribution), verified (`npx tsc --noEmit` clean, **862 tests** passing), documented in [APP_CONTEXT.md](../APP_CONTEXT.md), and AST-indexed in `graphify-out/graph.json`. Supabase changes are **live** on project `rkoeciiwqolgcjduhdqz`.
 
 ---
 
-## 2. Reusable Workflows for Future Sessions
+## 0. Start here — user to-dos (cannot be done from a session)
 
-- **Git Hygiene:** `.claude/settings.json` now sets `"attribution": { "commit": "", "pr": "" }`. Never add `Co-Authored-By:` or AI author trailers to commits or PRs; commit as `baaska64 <lawrencealexander0623@gmail.com>`.
-- **Nano Banana 3 (`image-generator` subagent) for Fin Assets:** Always keep Fin **2D cel-shaded** matching `assets/images/fin-hero-2d.png` (never 3D/semi-realistic). Generate on flat `#00FF00` background, flood-fill chroma-key from borders + 3px green despill via `sharp`, and visually inspect on Brand Azure (`#2470e0`) and dark graphite (`#0b0e14`).
-- **Deploying AI Edge Functions:** Edit `supabase/functions/<name>/index.ts` and deploy via `supabase_mcp`'s `deploy_edge_function` (`project_id: "rkoeciiwqolgcjduhdqz"`).
-- **Android Live Phone Testing:** Triggered on demand via `connect-phone` skill (`npm run dev:phone`). On Windows PowerShell 5.1, capture screenshots via `adb shell screencap -p /sdcard/tmp.png` + `adb pull` (never pipe `adb exec-out screencap -p > file.png`). Note: Fast Refresh preserves React state in `onboarding.tsx` — verify the active step before scripting taps.
-- **Verification Gate:** Run `npx tsc --noEmit`, `npm test`, update `APP_CONTEXT.md` on architectural/UI shifts, and run `graphify update .` (AST-only, free) before committing.
+1. **Lock the RevenueCat webhook (security — do first).** Until this is done, anyone who knows the webhook URL can POST a fake `INITIAL_PURCHASE` and give any user id Premium. The fix is deployed (`revenuecat` v3) and switches on by itself once the secret exists.
+   - Pick one long random string.
+   - **Supabase:** Dashboard → Edge Functions → **Secrets** → add `REVENUECAT_WEBHOOK_AUTH` = that string.
+   - **RevenueCat:** Project settings → Integrations → **Webhooks** → **Authorization header** = the same string.
+   - Do both at about the same time (webhooks between the two steps are rejected with 401).
+2. **Hosted Privacy Policy** (the paywall links `https://www.freeprivacypolicy.com/live/19538461-5bec-44dd-b1fc-a7eda546e0fd`). FreePrivacyPolicy's edit flow could not be confirmed from docs; typical flow: sign in at freeprivacypolicy.com with the account that made it → your policies → open this one → edit/update → add an **"AI features"** section → save/republish → reload the live link to confirm. Text to paste:
+   > When you use an AI feature (schedule, syllabus or calendar scanning, or AI flashcards), the photo or text you submit is sent to Google's Gemini API to be processed. Google may use this content to improve its services. Only the content you choose to submit is sent; your grades, schedule and account details are not. To keep the service available to everyone, AI features have a daily request limit, counted by account or, for guests, by a random per-install identifier.
+
+   If there is no edit option (some free generators only regenerate): ask the next session to write a full policy for self-hosting, then swap the link in `components/PremiumPaywallModal.tsx` and the Play listing.
+3. **Play Console → Data safety.** [Play Console](https://play.google.com/console) → FinScholar → **Policy and programs → App content → Data safety → Manage** ([Google's guide](https://support.google.com/googleplay/android-developer/answer/10787469?hl=en)):
+   - "Does your app collect or share any of the required user data types?" → **Yes** (keep existing answers, e.g. email for accounts).
+   - Add **Photos and videos → Photos** and **App activity → Other user-generated content**.
+   - For each → **Start**: Collected **yes** · Shared **yes** (Google may use it for its own products, so it is a third party here — don't tick only "Collected") · Processed ephemerally **No** · **Optional** · Purpose **App functionality**.
+   - **Save** → **Submit** (drafts can be saved).
+4. *(Optional)* Supabase → Authentication → Sign In / Providers → Email → **Prevent use of leaked passwords** (may need a paid plan).
+5. *(Worth one real check)* The random-logout fix is not device-verified with a real account: sign in, wait > 1 h (or use airplane mode), fully close and reopen the app → expect Home, not Welcome.
 
 ---
 
-## 3. Exact Next Steps (FinScholar v1.1.0 Ship Checklist)
+## 1. Completed 2026-12-17 (this session) — commits `3a00670`, `d5f1d63`, `4ac0d50`, `a7cf451` + the early-bird/handoff commit
 
-Current release status: **almost ready to ship (`1.1.0`, EAS auto-increments `versionCode`)** — complete the items below in order:
+**Device QA (ship checklist step 1) — done on RMX1971**
+- **Fresh install:** found & fixed a ship bug — the intro was presented *over Welcome* because `unstable_settings.initialRouteName: '(tabs)'` mounts the tabs beneath Welcome; `useIntroGate` now waits for the `(tabs)` route to be **focused** (`shouldPresentIntro({…, tabsFocused})`, test `O4.6b`). Verified `Splash → Welcome → Guest → Onboarding (5 steps) → Dashboard → Spotlight 1/7`.
+- **Dark mode:** Onboarding, Calendar (empty + populated), Welcome, Home, Settings all clean. `components/CustomAlert.tsx` moved off hardcoded Tailwind slate onto `getTheme` tokens.
+- **On-model Fin everywhere:** every legacy sticker swapped to `components/ui/FinPose.tsx`; old PNGs archived to `E:\FinScholar-archive\legacy-fin-stickers\`.
+- Noted, not changed: dark `primary` `#818cf8` with white bold labels is ~3:1 (AA large/bold only).
 
-1. **Final Device QA (Fresh Install + Dark Mode):**
-   - ~~**Fresh-install end-to-end check**~~ **Done 2026-12-17 on RMX1971 — found and fixed a ship bug:** the intro was presented *over Welcome* before the student chose guest/login, because `initialRouteName: '(tabs)'` mounts the tabs beneath Welcome and `useIntroGate` fired on mount. The gate now waits for the `(tabs)` route to be focused (`app/(tabs)/_layout.tsx`, `shouldPresentIntro({ …, tabsFocused })`, test `O4.6b`). Re-verified: `Splash → Welcome (stays put) → Guest → Onboarding (hello → grading → term → reminders → start) → Dashboard → Spotlight 1/7`.
-     - **How to simulate a fresh install on RMX1971:** ColorOS blocks `adb shell pm clear` (needs "Disable permission monitoring" in Developer options). Instead: `adb shell am force-stop com.lalex.finscholar`, then `adb shell "run-as com.lalex.finscholar sh -c 'rm -rf databases/* shared_prefs/* files/* no_backup/* cache/* app_webview app_textures app_*split_bundles'"`, relaunch with `adb shell am start -a android.intent.action.VIEW -d 'finscholarapp://expo-development-client/?url=http%3A%2F%2Flocalhost%3A8081' com.lalex.finscholar`. Back up first with `adb exec-out run-as com.lalex.finscholar cat databases/RKStorage > …` (AsyncStorage SQLite); restore by `adb push` to `/data/local/tmp` + `run-as … cp`. The pre-test guest ledger backup is at `E:\FinScholar-archive\rmx1971-backup-2026-12-17\` and has been restored to the phone.
-     - Side effect of the same root cause, not changed: Android back on Welcome pops to the mounted `(tabs)` (entering as a guest without tapping the button). Harmless now that the intro waits for focus, but worth knowing.
-   - ~~**Dark-mode check**~~ **Done 2026-12-17 on RMX1971:** every Onboarding step (replay), Calendar empty + populated (Coming up card, ribbon dot, month chip, Agenda row, Add Event sheet with keyboard), Welcome, Home and Settings all read cleanly in dark. One fix: `components/CustomAlert.tsx` (every confirm dialog) hardcoded Tailwind `slate-800/700/400` — the old blue-navy — and now uses `getTheme` tokens (`surfaceSecondary` card, `cardBorder` dividers, `text`/`textSecondary`/`primary`/`error`); light mode is visually unchanged.
-   - ~~Returning guests land on Welcome every cold start~~ **Done 2026-12-17 (user chose the middle ground):** Welcome on first launch only; guest choice remembered (`@guest_entry_v1`, cleared on logout); a snoozable Home "Back up your semester" banner nudges guests once they have 3+ subjects / 5+ tasks / a week with a subject. Verified on RMX1971 (skip, banner, Back up → sign-up, Not now survives a cold restart).
-   - **Fixed the long-standing "app randomly logs me out" bug (2026-12-17):** not a server revocation (auth logs/sessions clean) — `app/index.tsx`'s 3 s safety timer beat auth-js's pre-`INITIAL_SESSION` network token refresh (up to 30 s on weak data) and redirected signed-in users to Welcome. Launch now decides from the stored session locally (`hasStoredSession`). **Not device-verified with a real account** (no credentials on the test phone) — worth one check: sign in, wait >1 h (or airplane mode), cold-start, expect Home not Welcome.
-   - **Noted, not changed:** dark `primary` `#818cf8` with white bold labels (Month/Agenda switch, Save event, Getting-started CTA) is ~3:1 — passes AA large/bold only.
-   - ~~Swap legacy sticker Fin PNGs to [FinPose.tsx](../components/ui/FinPose.tsx)~~ **Done 2026-12-17** across Home, Grades (empty panels, paused-subjects state, subject outlook card, FinSights avatar), Schedule (empty week + DayAgenda), Study (first run, done-for-today, congrats, quiz, match) and Academic Manager. Verified on RMX1971 (light): Home caught-up card, Schedule empty week, Study first run. States needing specific data (Grades empty panels/outlook, Study session ends, Academic Manager no-years, DayAgenda no-classes day) are tsc/test-clean but not yet eyeballed — glance at them during the dark-mode pass. `happy`/`studying`/`studying_small`/`sleeping`/`confused`/`FinSights.png` were moved out of the repo to `E:\FinScholar-archive\legacy-fin-stickers\` (deleted from `assets/images/`).
-2. ~~**Update Release Notes & Generate Play Store Graphics**~~ **Done 2026-12-17 — awaiting user approval of the images before upload:**
-   - `store-metadata/en-US/changelogs/default.txt` rewritten for the whole 1.1.0 release (394/500 chars; test `2.4` now guards the 500 limit) and `constants/changelog.ts` 1.1.0 entry rewritten (December 2026, 6 items incl. the sign-out fix).
-   - 8 composited `1080×1920` screenshots in `store-metadata/en-US/images/phoneScreenshots/01–08.png` (Home, Week, Grades, Subject, Tasks, Calendar, Study, Dark week) + `featureGraphic/featureGraphic.png` (1024×500). `node scripts/play-store-sync.mjs sync --images` dry-run → `[DRY-RUN OK]` (nothing committed to Play).
-   - **Regenerating them (reusable workflow, `scripts/store-assets/`):** `make_sample.py <base RKStorage> <out>` builds a clean 1.0-GWA sample semester (6 subjects, timetable, attendance, tasks, events; `ungradedScores: 'ignore'`, backup nudge pre-snoozed, checklist dismissed) on top of a backed-up RKStorage; push it with `adb push` + `run-as cp` (see the fresh-install note above), capture with `adb shell screencap`, then `compose.py <shots dir> <repo>/node_modules/@expo-google-fonts/nunito <out dir>` and `feature.py <repo> <out.png>`. ColorOS blocks SystemUI demo mode, so `compose.py` repaints the status bar from the app row beneath it. Always back up `databases/RKStorage` first and restore after (done this session; phone is back on the user's guest ledger).
-   - **Bug found while capturing, fixed:** `Calculator.calculatePeriod` ignored `settings.ungradedScores`, so period tabs disagreed with the subject grade (a 1.43 subject showed a red 3.29 Finals). It now takes `ungraded` (default `'zero'`, unchanged) and routes other modes through `calculateSubject`; `ActiveSubjectView` passes it. Tests `GE5.7–5.8`.
-2b. **AI daily limit + privacy — done & deployed 2026-12-17:** migration `ai_daily_quota` (+ `ai_usage_day_search_path`) applied; `parse-calendar` v8, `parse-schedule` v32, `parse-syllabus` v25 deployed with `_shared/aiQuota.ts` (verify_jwt stays false). Smoke-tested live: guest call refunds on failure, 429 `daily_limit` at the guest limit, legacy (no header) counts only `pool:guest`, real syllabus parse 200 and stays counted; test rows removed. Limits: signed-in 10, Pro 40, guest 5/install, guest pool 150 per Manila day (`AI_DAILY_LIMITS`). Watch usage with `select identity, count from ai_usage where day = ai_usage_day() order by count desc;`.
-   - **User to-do (cannot be done from here):** (1) paste the AI paragraph into the hosted Privacy Policy on freeprivacypolicy.com; (2) Play Console → App content → Data safety: declare *App activity / user-generated content (photos, text) shared with a third party (Google) for app functionality*, processed ephemerally, optional (only when the student uses an AI feature).
-   - **Pre-existing security advisor warnings (not from this work, not changed):** `public.claim_early_bird()` and `public.handle_new_user()` are `SECURITY DEFINER` and executable by `anon`/`authenticated` via `/rest/v1/rpc/…`; leaked-password protection is off. Worth reviewing before launch.
-   - AI flashcard maker: design sketch in `docs/AI_FLASHCARDS.md` (not built).
-3. **Merge Branch to `main`:**
-   - Open a PR from `v1.1.0-overhaul` (or merge cleanly into `main`) once steps 1–2 are committed.
-4. **Build Production AAB & Push Store Listing (Requires Explicit User "Go"):**
-   - Stage production AAB to Play Console as a **draft** (uses EAS build credits):
-     ```bash
-     eas build -p android --profile production --auto-submit
-     ```
-   - Sync updated store copy, screenshots, feature graphic, and release notes:
-     ```bash
-     node scripts/play-store-sync.mjs sync --images --commit
-     node scripts/play-store-sync.mjs release-notes --track production --commit
-     ```
-   - User reviews the Play Console draft and manually clicks **Roll out**.
-5. **Post-Publish & Manual Play Console Housekeeping:**
-   - Once `v1.1.0` is live, bump Supabase `app_versions.latest_version` from `"1.0.7"` → `"1.1.0"` via `supabase_mcp`.
-   - Manual Play Console tasks: submit **Declare your trader status** before Feb 2027, optionally pause superseded `alpha` track (`23 (1.0.7)`), and optionally delete unused GCP key `18252c69d40c5ef9114bfda3296ae22d7201f9bb` on `play-automation` (keep active `513d8d5d0728`).
-6. **Freeze FinScholar** (bugfixes only) and start Project #2 from [docs/NEXT_PROJECT_IDEAS.md](./NEXT_PROJECT_IDEAS.md).
+**Launch & auth**
+- **Random logouts fixed:** not server-side (auth logs clean); `app/index.tsx`'s 3 s timer beat auth-js's pre-`INITIAL_SESSION` network refresh (up to 30 s on weak data). Launch now decides from the stored session locally (`readStoredAuthSession` + `hasStoredSession`).
+- **Returning guests skip Welcome** (first launch still shows it): `@guest_entry_v1` set by Welcome's and Login's guest buttons, cleared on logout. Guests get a snoozable Home **"Back up your semester"** banner at 3+ subjects / 5+ tasks / a week with a subject (`utils/guestEntry.ts`, tests `GU1–GU4`).
+
+**Store release (step 2) — done, user approved the images**
+- Release notes rewritten (`store-metadata/en-US/changelogs/default.txt`, 394/500, guarded by test `2.4`) and `constants/changelog.ts` 1.1.0 entry (December 2026).
+- 8 screenshots (`store-metadata/en-US/images/phoneScreenshots/01–08.png`) + feature graphic (`featureGraphic/featureGraphic.png`); Play dry-run `[DRY-RUN OK]`, nothing published.
+- **Grades fix found while capturing:** `Calculator.calculatePeriod` ignored `settings.ungradedScores` (a 1.43 subject showed a red 3.29 Finals); now takes `ungraded` and routes non-zero modes through `calculateSubject` (tests `GE5.7–5.8`).
+
+**AI daily limit & privacy — live**
+- Migration `ai_daily_quota` (+ `ai_usage_day_search_path`); `parse-calendar` v8, `parse-schedule` v32, `parse-syllabus` v25 call `takeAiQuota` from `supabase/functions/_shared/aiQuota.ts`. Limits per Manila day: signed-in **10**, Pro **40**, guest **5**/install, all guests **150**. Atomic, refunded on failure, fails open, HTTP 429 `{code:'daily_limit'}` never retried by the client. `verify_jwt` stays **false** on these functions.
+- App sends `x-install-id` (`services/installId.ts`, `utils/aiQuota.ts`, tests `AQ1–AQ2`).
+- `components/ui/AiPrivacyNote.tsx` on all three AI screens + AI paragraph in `app/terms.tsx` §3.
+- Usage check: `select identity, count from ai_usage where day = ai_usage_day() order by count desc;`
+- Free-tier capacity (Dec 2026): ~15 RPM / ~500 RPD on `gemini-3.1-flash-lite` per project (forum-reported; confirm in AI Studio). Paid ≈ $0.004 per flashcard deck.
+
+**Early Bird = first 150 users — live** (migration `early_bird_150`)
+- New `profiles.early_bird` (lifetime grant, separate from paid `is_premium`); 9 existing users backfilled → **141 spots left**.
+- `early_bird_try_grant` (advisory lock, cap 150) used by the signup trigger `handle_new_user` and `claim_early_bird()` (signed-in only now; anon revoked); `early_bird_spots_left()` feeds the paywall ("N spots left"). Old client check read "50 oldest profiles" through RLS and showed the offer to everyone.
+- `revenuecat` v3: never revokes an early bird on EXPIRATION/BILLING_ISSUE; optional shared-secret auth (see §0.1).
+- Tested on live data inside rolled-back `DO` blocks (claim, idempotent re-claim, signup trigger → profile + grant).
+- Remaining advisor notes: `claim_early_bird` / `early_bird_spots_left` callable by signed-in users (intended); `rls_auto_enable` (Supabase helper, harmless as RPC); leaked-password protection (§0.4).
+
+**Designed, not built:** AI flashcard maker — [docs/AI_FLASHCARDS.md](./AI_FLASHCARDS.md).
+
+**Phone state:** RMX1971 is back on the user's own guest ledger (restored byte-for-byte from `E:\FinScholar-archive\rmx1971-backup-2026-12-17b\`), Light theme. Backups of earlier states: `…-2026-12-17\`.
+
+---
+
+## 2. Earlier work (still true)
+
+- **UI overhaul (all 6 tabs + entry flow):** Brand Azure (`getBrand`) + graphite dark (`getTheme`) + Tactile Bento; Calendar week ribbon + Coming up; Tasks scoreboard + FocusBar; Settings rework; Schedule Today/Week/Attendance/Poster; keyboard-aware sheets; Duolingo-style onboarding with on-model Fin poses.
+- **Play automation:** service account `play-automation@gen-lang-client-0689315991.iam.gserviceaccount.com` (Release + Testing + Store Presence on FinScholar only); local key `google-play-key.json` (gitignored, active key `513d8d5d0728`). `eas.json`: `production` → track production, `releaseStatus: draft`; `internal` → completed. CLI `scripts/play-store-sync.mjs`: `npm run play:verify` (read-only), `npm run play:sync` (dry run), `sync --images --commit`, `release-notes --track production --commit`.
+- **Compliance:** R8 minify on with keep rules for the widget packages; `enableShrinkResourcesInReleaseBuilds` deliberately omitted.
+- **Supabase:** project `rkoeciiwqolgcjduhdqz` (free tier pauses after ~7 days idle). AI functions use the Gemini 3.x fallback chain `3.1-flash-lite → 3.5-flash-lite → 3.6-flash → 3.5-flash → flash-latest`, 18 s per model.
+
+---
+
+## 3. Reusable workflows
+
+- **Git:** commit as `baaska64 <lawrencealexander0623@gmail.com>`; never add `Co-Authored-By` or AI trailers (`.claude/settings.json` attribution is empty).
+- **Verification gate:** `npx tsc --noEmit`, `npm test`, update `APP_CONTEXT.md` on architectural changes, `graphify update .` before committing.
+- **Phone (RMX1971, Wireless ADB):** `npm run dev:phone` connects via mDNS, forwards 8081, opens scrcpy, starts Metro, launches the dev client. In Git Bash prefix adb with `MSYS_NO_PATHCONV=1` (otherwise `/sdcard/...` is mangled). Screenshots: `adb shell screencap -p /sdcard/tmp.png && adb pull …`. Find tap targets with `adb shell uiautomator dump` (fails while animations run — screenshot instead).
+- **Fresh install / data swaps on ColorOS:** `pm clear` and SystemUI demo mode are blocked. Back up `adb exec-out run-as com.lalex.finscholar cat databases/RKStorage > <file>` (AsyncStorage SQLite; inspect/edit with Python `sqlite3`, table `catalystLocalStorage`). Wipe: `adb shell am force-stop com.lalex.finscholar` then `adb shell "run-as com.lalex.finscholar sh -c 'rm -rf databases/* shared_prefs/* files/* no_backup/* cache/* app_webview app_textures app_*split_bundles'"`. Restore: `adb push <file> /data/local/tmp/x` + `run-as … cp /data/local/tmp/x databases/RKStorage`. Relaunch: `adb shell am start -a android.intent.action.VIEW -d 'finscholarapp://expo-development-client/?url=http%3A%2F%2Flocalhost%3A8081' com.lalex.finscholar`.
+- **Store screenshots:** `scripts/store-assets/make_sample.py <base RKStorage> <out>` (clean 1.0-GWA sample semester), capture, then `compose.py <shots> <repo>/node_modules/@expo-google-fonts/nunito <out>` and `feature.py <repo> <out.png>`. Always back up and restore the phone's RKStorage.
+- **Supabase changes:** migrations go in `supabase/migrations/` *and* are applied with `supabase_mcp` `apply_migration`; edge functions deploy with `deploy_edge_function` using repo paths (`supabase/functions/<fn>/index.ts` + `supabase/functions/_shared/aiQuota.ts`), keeping each function's existing `verify_jwt`. Check the live version matches git first (`get_edge_function`). Test SQL against live data inside a `DO` block that ends in `RAISE EXCEPTION 'TEST_RESULT …'` so everything rolls back. Smoke-test functions with `curl` using the anon key from `.env` (never print it). Run `get_advisors` (security) after schema changes.
+- **Edge type-check:** copy functions to a scratch dir with `deno.json` `{"nodeModulesDir":"auto"}` and run `npx deno check …` (the repo has no Supabase CLI; Deno is installed).
+- **Neon (Gemini 4 Neon via Antigravity `delegate_task`):** low remaining quota — use only for short, diff-only reviews.
+- **Fin assets (Nano Banana 3):** 2D cel-shaded on-model with `fin-hero-2d.png`; generate on `#00FF00`, chroma-key + 3px despill via `sharp`, check on `#2470e0` and `#0b0e14`.
+
+---
+
+## 4. Next steps (v1.1.0 ship checklist)
+
+1. ~~Device QA~~ ✅ · ~~Release notes & store graphics~~ ✅
+2. **User to-dos in §0** (webhook secret first).
+3. **Merge `v1.1.0-overhaul` → `main`:** push the branch and open a PR (confirm with the user before pushing).
+4. **Build & stage (needs explicit user "go"):** `eas build -p android --profile production --auto-submit` (draft on Play), then `node scripts/play-store-sync.mjs sync --images --commit` and `node scripts/play-store-sync.mjs release-notes --track production --commit`; user clicks **Roll out**.
+5. **After publish:** bump Supabase `app_versions.latest_version` `"1.0.7"` → `"1.1.0"`; Play Console: **Declare your trader status** before Feb 2027, optionally pause the old `alpha` track, optionally delete unused GCP key `18252c69d40c5ef9114bfda3296ae22d7201f9bb`.
+6. **Optional / later:** build the AI flashcard maker (`docs/AI_FLASHCARDS.md`); eyeball the Fin states that need specific data (Grades empty panels, Study session ends, Academic Manager no-years, DayAgenda no-classes day); consider a separate daily bucket for flashcard generation if scans get crowded out.
+7. **Freeze FinScholar** (bugfixes only) and start Project #2 from [docs/NEXT_PROJECT_IDEAS.md](./NEXT_PROJECT_IDEAS.md).
