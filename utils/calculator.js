@@ -238,7 +238,7 @@ export const Calculator = {
         };
     },
 
-    calculatePeriod: (period, passingPercent) => {
+    calculatePeriod: (period, passingPercent, ungraded = 'zero') => {
         let cExplicitSum = 0, cBlankCount = 0;
         const safeComps = period.components || [];
         safeComps.forEach(c => {
@@ -287,12 +287,28 @@ export const Calculator = {
             return { id: comp.id, name: comp.name, weight: compWeight, percent: pct, contrib, hasData: compHasInput };
         });
 
-        const periodPercent = totalCompWeightSum > 0 ? (earnedCompPercent / (totalCompWeightSum / 100)) : 0;
+        let periodPercent = totalCompWeightSum > 0 ? (earnedCompPercent / (totalCompWeightSum / 100)) : 0;
         const passing = Number(passingPercent) || 60;
+
+        // Outside the default 'zero' mode, read the period and each component
+        // through calculateSubject as a one-period subject, so these figures
+        // follow `settings.ungradedScores` exactly as the subject grade does.
+        // Before, the period tabs always counted blanks as zero and showed a
+        // failing Finals under a subject that read "Outstanding".
+        let outComps = comps;
+        if (ungraded !== 'zero') {
+            const asSubject = (p) => ({ passingPercent: passing, periods: [{ ...p, weight: 100 }] });
+            periodPercent = Calculator.calculateSubject(asSubject(period), 'PERCENT', null, ungraded).percent;
+            outComps = comps.map((c, i) => {
+                if (!c.hasData) return c;
+                const only = { ...period, components: [{ ...safeComps[i], weight: 100 }] };
+                return { ...c, percent: Calculator.calculateSubject(asSubject(only), 'PERCENT', null, ungraded).percent };
+            });
+        }
         const gap = passing - periodPercent;
 
         return {
-            comps, percent: periodPercent, totalWeight: totalCompWeightSum, hasData: comps.some(c => c.hasData), passing, gap
+            comps: outComps, percent: periodPercent, totalWeight: totalCompWeightSum, hasData: comps.some(c => c.hasData), passing, gap
         };
     },
 

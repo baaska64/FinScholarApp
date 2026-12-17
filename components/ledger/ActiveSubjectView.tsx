@@ -22,6 +22,7 @@ import { getGradeTierColor, getGradeTierLabel, getGradeTierWash } from '@/utils/
 import { downscaleForAIUpload, invokeAiFunction } from '@/utils/aiImage';
 import { friendlyScanError } from '@/utils/scannerErrors';
 import { useTabBarHeight } from '@/components/CustomTabBar';
+import AiPrivacyNote from '@/components/ui/AiPrivacyNote';
 import {
     generateId,
     weightSummary,
@@ -759,7 +760,7 @@ export default function ActiveSubjectView({ subject, system, onChange, onBack, u
     const renderPeriod = () => {
         if (!selPeriod) return null;
         const pIndex = selIdx;
-        const pd = Calculator.calculatePeriod(selPeriod, passPct);
+        const pd = Calculator.calculatePeriod(selPeriod, passPct, ungraded);
         const comps: any[] = selPeriod.components || [];
         const cSummary = weightSummary(comps.map((c) => c.weight));
         const pWeight = effectiveWeight(selPeriod.weight, pSummary);
@@ -1185,7 +1186,7 @@ export default function ActiveSubjectView({ subject, system, onChange, onBack, u
                             >
                                 {periods.map((per: any, i: number) => {
                                     const active = i === selIdx;
-                                    const pd = Calculator.calculatePeriod(per, passPct);
+                                    const pd = Calculator.calculatePeriod(per, passPct, ungraded);
                                     const wash = getGradeTierWash(pd.percent, isDark, pd.hasData);
                                     const color = getGradeTierColor(pd.percent, isDark, pd.hasData);
                                     return (
@@ -1423,6 +1424,7 @@ export default function ActiveSubjectView({ subject, system, onChange, onBack, u
                         borderWidth: 1, borderColor: theme.inputBorder,
                     }}
                 />
+                <AiPrivacyNote theme={theme} style={{ marginTop: 12 }} />
             </KeyboardSheet>
         </View>
     );

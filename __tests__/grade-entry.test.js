@@ -318,6 +318,36 @@ export function runGradeEntryTests(describe, test) {
       assert.strictEqual(Calculator.calculateCumulative(years, 'PERCENT', 'ignore').percent, 60);
     });
 
+    test('GE5.7 Period and component figures follow the mode, like the subject does', () => {
+      // The period tabs used to ignore `ungradedScores` entirely, so a student
+      // on "graded work only" saw 1.43 on the subject and a red 3.29 on Finals.
+      const one = sub();
+      const period = one.periods[0];
+      assert.strictEqual(Calculator.calculatePeriod(period, 60).percent, 30, 'default stays zero');
+      assert.strictEqual(Calculator.calculatePeriod(period, 60, 'zero').percent, 30);
+      assert.strictEqual(Calculator.calculatePeriod(period, 60, 'ignore').percent, 60);
+      assert.strictEqual(Calculator.calculatePeriod(period, 60, 'perfect').percent, 80);
+      assert.strictEqual(Calculator.calculatePeriod(period, 60, 'ignore').comps[0].percent, 60);
+      assert.strictEqual(Calculator.calculatePeriod(period, 60, 'ignore').gap, 0);
+    });
+
+    test('GE5.8 A one-period subject reads the same on its period tab in every mode', () => {
+      const two = {
+        id: 's2', units: 3, passingPercent: 60,
+        periods: [{ id: 'p', name: 'Finals', weight: '', components: [
+          { id: 'q', name: 'Quizzes', weight: 30, items: [{ id: 'a', score: 18, max: 20 }, { id: 'b', score: '', max: 20 }] },
+          { id: 'e', name: 'Exams', weight: 70, items: [{ id: 'c', score: '', max: 100 }] },
+        ] }],
+      };
+      for (const mode of ['zero', 'ignore', 'perfect']) {
+        const subjectPct = Calculator.calculateSubject(two, 'PERCENT', null, mode).percent;
+        const periodPct = Calculator.calculatePeriod(two.periods[0], 60, mode).percent;
+        assert.ok(Math.abs(subjectPct - periodPct) < 1e-9, `${mode}: subject ${subjectPct} vs period ${periodPct}`);
+      }
+      // A component with nothing graded has no figure of its own to show.
+      assert.strictEqual(Calculator.calculatePeriod(two.periods[0], 60, 'ignore').comps[1].hasData, false);
+    });
+
     test('GE5.6 The saved mode falls back to zero for old or unknown values', () => {
       assert.strictEqual(readUngradedMode(undefined), 'zero');
       assert.strictEqual(readUngradedMode({ ungradedScores: 'perfect' }), 'perfect');

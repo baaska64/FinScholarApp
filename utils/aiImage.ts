@@ -4,6 +4,8 @@ import {
   scanBackoffMs,
   MAX_SCAN_ATTEMPTS,
 } from '@/utils/scannerErrors';
+import { DAILY_LIMIT_FALLBACK_MESSAGE, isDailyLimitPayload } from '@/utils/aiQuota';
+import { aiRequestHeaders } from '@/services/installId';
 
 const DOWNSCALE_ABOVE = 2400;
 const DOWNSCALE_TO = 2000;
@@ -93,7 +95,10 @@ export async function invokeAiFunction<T = any>(
 
   for (let attempt = 0; attempt < MAX_SCAN_ATTEMPTS; attempt++) {
     try {
-      const { data, error: funcError } = await supabaseClient.functions.invoke(functionName, { body });
+      const { data, error: funcError } = await supabaseClient.functions.invoke(functionName, {
+        body,
+        headers: await aiRequestHeaders(),
+      });
       if (funcError) {
         let errMsg = funcError.message || 'AI request failed.';
         try {
@@ -105,6 +110,9 @@ export async function invokeAiFunction<T = any>(
               try {
                 const parsed = JSON.parse(raw);
                 if (parsed?.error) errMsg = parsed.error;
+                // Over the daily limit: say so plainly. The message is not a
+                // transient one, so the loop below does not retry it.
+                if (isDailyLimitPayload(parsed)) errMsg = parsed.error || DAILY_LIMIT_FALLBACK_MESSAGE;
               } catch {
                 // Keep errMsg
               }

@@ -10,6 +10,7 @@ import { getTheme, getTints, Radius } from '@/constants/Theme';
 import { getEventLabel, getEventTint } from '@/components/calendar/calendarTheme';
 import { downscaleForAIUpload, invokeAiFunction } from '@/utils/aiImage';
 import { friendlyScanError } from '@/utils/scannerErrors';
+import AiPrivacyNote from '@/components/ui/AiPrivacyNote';
 
 export default function CalendarImportModal({ visible, onClose, onImport }: any) {
     const { colorScheme } = useColorScheme();
@@ -218,6 +219,7 @@ export default function CalendarImportModal({ visible, onClose, onImport }: any)
                                     Choose from Gallery
                                 </Text>
                             </TouchableOpacity>
+                            <AiPrivacyNote theme={theme} style={{ marginTop: 16, maxWidth: 320 }} />
                         </View>
                     )}
 

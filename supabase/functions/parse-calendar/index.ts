@@ -1,8 +1,9 @@
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
+import { AI_QUOTA_HEADERS, takeAiQuota } from '../_shared/aiQuota.ts';
 
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
-  'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type',
+  'Access-Control-Allow-Headers': AI_QUOTA_HEADERS,
 };
 
 const MODELS: Array<{ id: string; thinkingLevel?: 'MINIMAL' | 'LOW' | 'MEDIUM' | 'HIGH' }> = [
@@ -114,6 +115,10 @@ Deno.serve(async (req) => {
     return new Response('ok', { headers: corsHeaders });
   }
 
+  // Per-caller daily limit; the shared Gemini free tier is ~500 requests/day.
+  const quota = await takeAiQuota(req, 'parse-calendar', corsHeaders);
+  if (!quota.ok) return quota.response;
+
   try {
     const { base64Data, customInstructions } = await req.json();
 
@@ -204,6 +209,8 @@ ${customInstructions}` : ''}`;
       status: 200,
     });
   } catch (error: unknown) {
+    // A failed scan should not cost the student one of their daily requests.
+    await quota.refund();
     const message = error instanceof Error ? error.message : String(error);
     console.error('[parse-calendar] error:', message);
     return new Response(JSON.stringify({ error: message }), {

@@ -15,6 +15,8 @@ import {
     MAX_SCAN_ATTEMPTS,
 } from '@/utils/scannerErrors';
 import { parseOcrToClasses, groupLinesIntoRows, collectOcrLines } from '@/utils/ocrSchedule';
+import { aiRequestHeaders } from '@/services/installId';
+import AiPrivacyNote from '@/components/ui/AiPrivacyNote';
 
 /**
  * Anthropic-style vision models downscale beyond ~1568px anyway, and Gemini is
@@ -219,7 +221,9 @@ export default function ScheduleScannerModal({ visible, onClose, onApply, isPrem
     /** One call to the parser. Throws with the server's own wording on failure. */
     const invokeParser = async (dataUrl: string) => {
         const { data: parsedClasses, error: funcError } = await supabase.functions.invoke('parse-schedule', {
-            body: { base64Data: dataUrl, customInstructions: customInstructions.trim() || undefined }
+            body: { base64Data: dataUrl, customInstructions: customInstructions.trim() || undefined },
+            // Counts this install's daily AI requests when the student is a guest.
+            headers: await aiRequestHeaders(),
         });
 
         if (funcError) {
@@ -543,6 +547,8 @@ export default function ScheduleScannerModal({ visible, onClose, onApply, isPrem
                                         />
                                     </View>
                                 )}
+
+                                {mode === 'ai' && <AiPrivacyNote theme={theme} style={{ marginBottom: 12 }} />}
 
                                 <TouchableOpacity
                                     onPress={handleScanNow}

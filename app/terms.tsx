@@ -40,7 +40,10 @@ export default function TermsOfServiceScreen() {
 
                 <Text className={`text-lg font-bold mb-2 ${isDark ? 'text-white' : 'text-slate-800'}`}>3. AI Scanning Accuracy</Text>
                 <Text className={`text-base mb-6 leading-6 ${isDark ? 'text-slate-300' : 'text-slate-700'}`}>
-                    FinScholar provides AI-powered syllabus and schedule scanning. While we strive for high accuracy, we do not guarantee that the AI will perfectly extract all details from every image. Users are expected to verify their schedules and academic data manually after scanning.
+                    FinScholar provides AI-powered syllabus, schedule and calendar scanning. While we strive for high accuracy, we do not guarantee that the AI will perfectly extract all details from every image. Users are expected to verify their schedules and academic data manually after scanning.
+                </Text>
+                <Text className={`text-base mb-6 leading-6 ${isDark ? 'text-slate-300' : 'text-slate-700'}`}>
+                    When you use an AI feature, the photo or text you submit is sent to Google's Gemini API to be processed, and Google may use it to improve its services. Only the content you choose to scan is sent, never the rest of your grades or schedule. To keep the service available to everyone, AI features have a daily request limit per student. Please leave personal details out of anything you scan.
                 </Text>
 
                 <Text className={`text-lg font-bold mb-2 ${isDark ? 'text-white' : 'text-slate-800'}`}>4. User Data and Privacy</Text>
