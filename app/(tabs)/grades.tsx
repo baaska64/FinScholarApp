@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useCallback, useRef } from 'react';
-import { View, Text, ScrollView, Modal, TextInput, TouchableOpacity, Pressable, Image, ImageSourcePropType, KeyboardAvoidingView } from 'react-native';
+import { View, Text, ScrollView, Modal, TextInput, TouchableOpacity, Pressable, KeyboardAvoidingView } from 'react-native';
 import { useKeyboardOpen } from '@/components/ui/useKeyboardOpen';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import AsyncStorage from '@react-native-async-storage/async-storage';
@@ -23,6 +23,7 @@ import { getTheme, getTints, getBrand, Typography, Radius } from '@/constants/Th
 import { getGradeTierColor, getStandingNoun, tierBreakdown } from '@/utils/gradeTiers';
 import { readUngradedMode, ungradedShort, UNGRADED_MODES } from '@/utils/gradeEntry';
 import Card from '@/components/ui/Card';
+import FinPose, { FinPoseName } from '@/components/ui/FinPose';
 import AnimatedPressable from '@/components/ui/AnimatedPressable';
 import { ListSkeleton } from '@/components/ui/LoadingSkeleton';
 import PremiumPaywallModal from '@/components/PremiumPaywallModal';
@@ -75,10 +76,6 @@ const GUTTER = 14;
 /** A percent inside each band, to resolve its colour from `getGradeTierColor`. */
 const TIER_SAMPLE: Record<string, number> = { outstanding: 95, 'on-track': 80, passing: 65, 'needs-work': 30 };
 
-const FIN_STUDYING = require('../../assets/images/studying.png');
-const FIN_SLEEPING = require('../../assets/images/sleeping.png');
-const FIN_HAPPY = require('../../assets/images/happy.png');
-const FIN_CONFUSED = require('../../assets/images/confused.png');
 /**
  * Rise of the band's slanted lower edge. Each tab's band ends in its own
  * shape — dome on the dashboard, flat under a sheet on study, a slant here.
@@ -589,7 +586,7 @@ export default function GradeLedgerTab() {
             /* ══ No term, or none picked ═════════════════════════════════ */
             data?.years?.length === 0 ? (
               <EmptyPanel
-                theme={theme} tint={tints.schedule} icon="folder-open-outline" fin={FIN_HAPPY}
+                theme={theme} tint={tints.schedule} icon="folder-open-outline" fin="cheer"
                 title="No academic terms yet"
                 body="Your subjects, grades and classes all live inside a term. Create your first one to start tracking."
                 actionLabel="Set up academic term"
@@ -598,7 +595,7 @@ export default function GradeLedgerTab() {
               />
             ) : (
               <EmptyPanel
-                theme={theme} tint={tints.schedule} icon="calendar-outline" fin={FIN_CONFUSED}
+                theme={theme} tint={tints.schedule} icon="calendar-outline" fin="puzzled"
                 title="No semester selected"
                 body="Pick a term from the switcher at the top to manage its subjects and grades."
               />
@@ -641,7 +638,7 @@ export default function GradeLedgerTab() {
 
               {allSubjects.length === 0 ? (
                 <EmptyPanel
-                  theme={theme} tint={tints.grades} icon="book-outline" fin={FIN_STUDYING}
+                  theme={theme} tint={tints.grades} icon="book-outline" fin="think"
                   title="No subjects yet"
                   body={`Add each subject with its units and passing mark, then log scores as they come in. Your ${standingLabel} updates as you go.`}
                   actionLabel="Add your first subject"
@@ -832,7 +829,7 @@ export default function GradeLedgerTab() {
 
                     {activeTab === 'tracked' && trackedSubjects.length === 0 ? (
                       <View style={{ alignItems: 'center', paddingHorizontal: 20, paddingBottom: 18 }}>
-                        <Image source={FIN_SLEEPING} style={{ width: 132, height: 132, marginBottom: -10 }} resizeMode="contain" accessible={false} />
+                        <View style={{ marginBottom: 10 }}><FinPose pose="rest" height={84} /></View>
                         <Text style={{ fontFamily: 'Nunito_900Black', fontSize: 16, color: theme.text, textAlign: 'center' }}>Nothing counted right now</Text>
                         <Text style={{ fontFamily: 'Nunito_400Regular', fontSize: 12.5, lineHeight: 18, color: theme.textSecondary, textAlign: 'center', marginTop: 4, marginBottom: 12 }}>
                           All {allSubjects.length} subject{allSubjects.length > 1 ? 's' : ''} in this term are paused, so none are in your {standingLabel}.
@@ -1269,7 +1266,7 @@ interface EmptyPanelProps {
   tint: { fill: string; line: string; ink: string; solid: string };
   icon: keyof typeof Ionicons.glyphMap;
   /** Fin's pose. When set he stands in the tinted zone in place of the icon. */
-  fin?: ImageSourcePropType;
+  fin?: FinPoseName;
   title: string;
   body: string;
   actionLabel?: string;
@@ -1318,8 +1315,8 @@ function EmptyPanel({ theme, tint, icon, fin, title, body, actionLabel, actionIc
         borderBottomWidth: 1, borderBottomColor: tint.line,
       }}>
         {fin ? (
-          // Stood on the zone's lower edge, tail tucked behind the body.
-          <Image source={fin} style={{ width: 168, height: 168, marginBottom: -26 }} resizeMode="contain" accessible={false} />
+          // Stood on the zone's lower edge (which clips), feet tucked behind the body.
+          <View style={{ marginBottom: -8 }}><FinPose pose={fin} height={108} /></View>
         ) : (
           <View style={{
             width: 60, height: 60, borderRadius: 20,

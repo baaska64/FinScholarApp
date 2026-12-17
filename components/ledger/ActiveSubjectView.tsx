@@ -8,6 +8,7 @@ import { Calculator } from '../../utils/calculator';
 import { supabase } from '../../services/supabaseClient';
 import { AlertService } from '@/components/CustomAlert';
 import Card from '@/components/ui/Card';
+import FinPose, { FinPoseName } from '@/components/ui/FinPose';
 import AnimatedPressable from '@/components/ui/AnimatedPressable';
 import KeyboardSheet from '@/components/ui/KeyboardSheet';
 import SectionHeader from '@/components/ui/SectionHeader';
@@ -211,21 +212,17 @@ function ItemRow({
     );
 }
 
-const FIN_HAPPY = require('../../assets/images/happy.png');
-const FIN_THINKING = require('../../assets/images/FinSights.png');
-const FIN_CONFUSED = require('../../assets/images/confused.png');
-
 /** Width the outlook zone keeps clear for Fin. */
 const FIN_ROOM = 96;
 
 /** Fin's mood per outcome — the pose says it before the words do. */
-const FIN_POSE: Record<OutlookKind, any> = {
-    reached: FIN_HAPPY,
-    'on-course': FIN_THINKING,
-    'passed-only': FIN_THINKING,
-    'no-room': FIN_THINKING,
-    'pass-only': FIN_CONFUSED,
-    lost: FIN_CONFUSED,
+const FIN_POSE: Record<OutlookKind, FinPoseName> = {
+    reached: 'cheer',
+    'on-course': 'think',
+    'passed-only': 'think',
+    'no-room': 'think',
+    'pass-only': 'puzzled',
+    lost: 'puzzled',
 };
 
 const OUTLOOK_STYLE: Record<OutlookKind, { tint: 'attendance' | 'schedule' | 'tasks' | 'danger'; icon: keyof typeof Ionicons.glyphMap; title: string }> = {
@@ -635,9 +632,9 @@ export default function ActiveSubjectView({ subject, system, onChange, onBack, u
                         activeOpacity={0.85}
                         accessibilityRole="button"
                         accessibilityLabel="Open FinSights"
-                        style={{ position: 'absolute', right: -8, bottom: -30, width: 128, height: 128 }}
+                        style={{ position: 'absolute', right: 8, bottom: -10 }}
                     >
-                        <Image source={FIN_POSE[outlook.kind]} style={{ width: 128, height: 128 }} resizeMode="contain" />
+                        <FinPose pose={FIN_POSE[outlook.kind]} height={86} />
                     </TouchableOpacity>
                     <View style={{ flexDirection: 'row', alignItems: 'center' }}>
                         <View style={{ flex: 1 }}>
@@ -1288,11 +1285,10 @@ export default function ActiveSubjectView({ subject, system, onChange, onBack, u
                                 alignItems: 'center', justifyContent: 'center',
                                 backgroundColor: theme.surface, borderWidth: 1, borderColor: tints.grades.line,
                             }}>
-                                <Image
-                                    source={require('../../assets/images/FinSights.png')}
-                                    style={{ width: 52, height: 52, transform: [{ translateY: 4 }] }}
-                                    resizeMode="cover"
-                                />
+                                {/* Head and shoulders only; the plate clips the rest. */}
+                                <View style={{ marginTop: 18 }}>
+                                    <FinPose pose="think" height={52} />
+                                </View>
                             </View>
                             <View style={{ flex: 1, marginRight: 8 }}>
                                 <Text style={{ fontFamily: 'Nunito_900Black', fontSize: 20, color: theme.text, letterSpacing: -0.4 }}>FinSights</Text>

@@ -1,7 +1,8 @@
 import React, { memo, useMemo } from 'react';
-import { View, Text, TouchableOpacity, Image } from 'react-native';
+import { View, Text, TouchableOpacity } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import Card from '@/components/ui/Card';
+import FinPose from '@/components/ui/FinPose';
 import { getClassColor, getTheme, getTints, Radius } from '@/constants/Theme';
 import { AttendanceMark, readMark } from '@/utils/attendanceModel';
 import { AgendaItem, buildAgenda, formatClockShort, formatSpan, meridiem, occurrencesOn, roomForBlock } from '@/utils/scheduleModel';
@@ -149,7 +150,7 @@ function DayAgenda({ isDark, sem, date, now, onChangeDate, onMark, onPressClass 
             {items.length === 0 ? (
                 <Card radius={Radius['2xl']} padding={0} style={{ overflow: 'hidden' }}>
                     <View style={{ flexDirection: 'row', alignItems: 'center', padding: 14, gap: 12 }}>
-                        <Image source={require('../../assets/images/sleeping.png')} style={{ width: 64, height: 64 }} resizeMode="contain" />
+                        <FinPose pose="rest" height={52} />
                         <View style={{ flex: 1 }}>
                             <Text style={{ fontFamily: 'Nunito_900Black', fontSize: 15.5, color: theme.text }}>
                                 {outsideTerm ? 'Outside this term' : `No classes ${dayTitle === 'Today' ? 'today' : `on ${date.toLocaleDateString('en-US', { weekday: 'long' })}`}`}

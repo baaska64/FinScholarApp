@@ -157,8 +157,14 @@ export function classifyIntro(input: ClassifyIntroInput): ClassifyIntroResult {
     return { state: 'pending', markExisting: false, writePending: true };
 }
 
-export function shouldPresentIntro(input: { state: IntroState; alreadyPresented: boolean }): boolean {
-    return input.state === 'pending' && !input.alreadyPresented;
+/**
+ * `tabsFocused` matters because the root layout's `initialRouteName: '(tabs)'`
+ * mounts the tabs *beneath* index/welcome on a cold start: the tabs layout is
+ * alive while Welcome is on screen, so "mounted" does not mean the student has
+ * passed Welcome/Login. Only a focused tabs navigator does.
+ */
+export function shouldPresentIntro(input: { state: IntroState; alreadyPresented: boolean; tabsFocused: boolean }): boolean {
+    return input.state === 'pending' && !input.alreadyPresented && input.tabsFocused;
 }
 
 export function shouldStartTour(input: {

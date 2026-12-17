@@ -7,7 +7,6 @@ import {
   TextInput,
   Dimensions,
   ActivityIndicator,
-  Image,
   Share,
   PixelRatio,
   Platform,
@@ -28,6 +27,7 @@ import { getTheme, getTints, getBrand, Radius } from '@/constants/Theme';
 import { ListSkeleton } from '@/components/ui/LoadingSkeleton';
 import ProgressBar from '@/components/ui/ProgressBar';
 import Card from '@/components/ui/Card';
+import FinPose from '@/components/ui/FinPose';
 import AnimatedPressable from '@/components/ui/AnimatedPressable';
 import KeyboardSheet from '@/components/ui/KeyboardSheet';
 import SectionHeader from '@/components/ui/SectionHeader';
@@ -1744,7 +1744,7 @@ export default function FlashcardsScreen() {
                 /* ══ First run ══ */
                 <Card padding={0} radius={Radius['3xl']} style={{ overflow: 'hidden' }}>
                   <View style={{ alignItems: 'center', paddingTop: 20, paddingBottom: 12, backgroundColor: brand.wash, borderBottomWidth: 1, borderBottomColor: brand.washLine }}>
-                    <Image source={require('../../assets/images/studying.png')} style={{ width: 118, height: 118 }} resizeMode="contain" />
+                    <FinPose pose="wave" height={84} />
                   </View>
                   <View style={{ padding: 20 }}>
                     <Text style={{ fontFamily: 'Nunito_900Black', fontSize: 20, color: theme.text, textAlign: 'center', letterSpacing: -0.4 }}>
@@ -2041,7 +2041,7 @@ export default function FlashcardsScreen() {
                 </AnimatedPressable>
               ) : (
                 <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}>
-                  <Image source={require('../../assets/images/sleeping.png')} style={{ width: 52, height: 52 }} resizeMode="contain" />
+                  <FinPose pose="rest" height={46} />
                   <View style={{ flex: 1 }}>
                     <Text style={{ fontFamily: 'Nunito_800ExtraBold', fontSize: 14, color: theme.text }}>
                       {comp.total === 0 ? 'No cards yet' : 'Done for today'}
@@ -2384,7 +2384,7 @@ export default function FlashcardsScreen() {
             contentContainerStyle={{ flexGrow: 1, justifyContent: 'center', alignItems: 'center', paddingHorizontal: 22, paddingTop: 16, paddingBottom: tabBarHeight + 24 }}
             showsVerticalScrollIndicator={false}
           >
-            <Image source={require('../../assets/images/happy.png')} style={{ width: 118, height: 118, marginBottom: 12 }} resizeMode="contain" />
+            <View style={{ marginBottom: 14 }}><FinPose pose="cheer" height={84} /></View>
             <Text style={{ fontFamily: 'Nunito_900Black', fontSize: 26, color: theme.text, textAlign: 'center', letterSpacing: -0.6 }}>
               {s.answered > 0 ? 'Congratulations!' : 'All done'}
             </Text>
@@ -2587,11 +2587,7 @@ export default function FlashcardsScreen() {
             contentContainerStyle={{ flexGrow: 1, justifyContent: 'center', alignItems: 'center', paddingHorizontal: 22, paddingTop: 16, paddingBottom: tabBarHeight + 24 }}
             showsVerticalScrollIndicator={false}
           >
-            <Image
-              source={good ? require('../../assets/images/happy.png') : require('../../assets/images/studying.png')}
-              style={{ width: 110, height: 110, marginBottom: 12 }}
-              resizeMode="contain"
-            />
+            <View style={{ marginBottom: 14 }}><FinPose pose={good ? 'cheer' : 'think'} height={80} /></View>
             <Text style={{ fontFamily: 'Nunito_900Black', fontSize: 30, color: theme.text, letterSpacing: -0.8 }}>{pct}%</Text>
             <Text style={{ fontFamily: 'Nunito_400Regular', fontSize: 14, color: theme.textSecondary, marginTop: 2, marginBottom: 20 }}>
               {quizScore} of {quizQuestions.length} correct
@@ -2728,7 +2724,7 @@ export default function FlashcardsScreen() {
             contentContainerStyle={{ flexGrow: 1, justifyContent: 'center', alignItems: 'center', paddingHorizontal: 22, paddingTop: 16, paddingBottom: tabBarHeight + 24 }}
             showsVerticalScrollIndicator={false}
           >
-            <Image source={require('../../assets/images/happy.png')} style={{ width: 110, height: 110, marginBottom: 12 }} resizeMode="contain" />
+            <View style={{ marginBottom: 14 }}><FinPose pose="cheer" height={80} /></View>
             <Text style={{ fontFamily: 'Nunito_900Black', fontSize: 26, color: theme.text, letterSpacing: -0.6 }}>All matched!</Text>
             <Text style={{ fontFamily: 'Nunito_400Regular', fontSize: 14, color: theme.textSecondary, marginTop: 2, marginBottom: 20 }}>
               {totalPairs} pairs

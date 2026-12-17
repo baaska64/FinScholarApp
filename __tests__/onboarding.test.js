@@ -258,9 +258,15 @@ export function runOnboardingTests(describe, test) {
     });
 
     test('O4.6 shouldPresentIntro only fires once while pending', () => {
-      assert.strictEqual(shouldPresentIntro({ state: 'pending', alreadyPresented: false }), true);
-      assert.strictEqual(shouldPresentIntro({ state: 'pending', alreadyPresented: true }), false);
-      assert.strictEqual(shouldPresentIntro({ state: 'done', alreadyPresented: false }), false);
+      assert.strictEqual(shouldPresentIntro({ state: 'pending', alreadyPresented: false, tabsFocused: true }), true);
+      assert.strictEqual(shouldPresentIntro({ state: 'pending', alreadyPresented: true, tabsFocused: true }), false);
+      assert.strictEqual(shouldPresentIntro({ state: 'done', alreadyPresented: false, tabsFocused: true }), false);
+    });
+
+    test('O4.6b shouldPresentIntro waits while (tabs) is mounted under Welcome', () => {
+      // `unstable_settings.initialRouteName: '(tabs)'` mounts the tabs beneath
+      // index/welcome on a cold start, so mounted is not the same as arrived.
+      assert.strictEqual(shouldPresentIntro({ state: 'pending', alreadyPresented: false, tabsFocused: false }), false);
     });
 
     test('O4.7 Spotlight tour stays blocked while intro is pending', () => {

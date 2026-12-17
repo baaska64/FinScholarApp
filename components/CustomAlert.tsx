@@ -2,6 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { View, Text, TouchableOpacity, Modal, Animated } from 'react-native';
 import { useColorScheme } from 'nativewind';
 import { BlurView } from 'expo-blur';
+import { getTheme } from '@/constants/Theme';
 
 type AlertButton = {
   text: string;
@@ -100,6 +101,9 @@ export const CustomAlertProvider = () => {
   if (!visible || !config) return null;
 
   const buttons = config.buttons || [{ text: 'OK' }];
+  // Theme tokens rather than Tailwind slate: slate-800 is the old blue-navy and
+  // read as a different app against the graphite dark surfaces.
+  const theme = getTheme(isDark);
 
   return (
     <Modal transparent visible={visible} animationType="none" onRequestClose={() => closeModal()}>
@@ -115,50 +119,53 @@ export const CustomAlertProvider = () => {
           style={{
             opacity: opacityValue,
             transform: [{ scale: scaleValue }],
+            backgroundColor: isDark ? theme.surfaceSecondary : theme.surface,
+            borderWidth: isDark ? 1 : 0,
+            borderColor: theme.cardBorder,
           }}
-          className={`w-full max-w-sm rounded-[28px] overflow-hidden ${isDark ? 'bg-slate-800' : 'bg-white shadow-2xl shadow-indigo-900/20'}`}
+          className={`w-full max-w-sm rounded-[28px] overflow-hidden ${isDark ? '' : 'shadow-2xl shadow-indigo-900/20'}`}
         >
           <View className="p-6 items-center">
-            <Text className={`font-nunito-black text-xl text-center mb-2 ${isDark ? 'text-white' : 'text-slate-800'}`}>
+            <Text className="font-nunito-black text-xl text-center mb-2" style={{ color: theme.text }}>
               {config.title}
             </Text>
             {!!config.message && (
-              <Text className={`font-nunito text-base text-center ${isDark ? 'text-slate-400' : 'text-slate-500'}`}>
+              <Text className="font-nunito text-base text-center" style={{ color: theme.textSecondary }}>
                 {config.message}
               </Text>
             )}
           </View>
 
-          <View className={`${buttons.length > 2 ? 'flex-col' : 'flex-row'} border-t ${isDark ? 'border-slate-700' : 'border-slate-100'}`}>
+          <View className={`${buttons.length > 2 ? 'flex-col' : 'flex-row'}`} style={{ borderTopWidth: 1, borderTopColor: theme.cardBorder }}>
             {buttons.map((btn, index) => {
               const isDestructive = btn.style === 'destructive';
               const isCancel = btn.style === 'cancel';
               
-              let textColorClass = isDark ? 'text-indigo-400' : 'text-indigo-600';
-              if (isDestructive) textColorClass = 'text-red-500';
-              if (isCancel) textColorClass = isDark ? 'text-slate-400' : 'text-slate-500';
+              let textColor = theme.primary;
+              if (isDestructive) textColor = theme.error;
+              if (isCancel) textColor = theme.textSecondary;
               
               const isLast = index === buttons.length - 1;
               const isStacked = buttons.length > 2;
               
-              let borderClass = '';
-              if (isStacked) {
-                  borderClass = !isLast ? (isDark ? 'border-b border-slate-700' : 'border-b border-slate-100') : '';
-              } else {
-                  borderClass = !isLast ? (isDark ? 'border-r border-slate-700' : 'border-r border-slate-100') : '';
-              }
+              const divider = isLast
+                  ? null
+                  : isStacked
+                    ? { borderBottomWidth: 1, borderBottomColor: theme.cardBorder }
+                    : { borderRightWidth: 1, borderRightColor: theme.cardBorder };
 
               return (
                 <TouchableOpacity
                   key={index}
-                  className={`${isStacked ? 'w-full' : 'flex-1'} py-4 items-center justify-center ${borderClass}`}
+                  className={`${isStacked ? 'w-full' : 'flex-1'} py-4 items-center justify-center`}
+                  style={divider ?? undefined}
                   onPress={() => {
                     closeModal(() => {
                       if (btn.onPress) btn.onPress();
                     });
                   }}
                 >
-                  <Text className={`font-nunito-bold text-base ${textColorClass}`}>
+                  <Text className="font-nunito-bold text-base" style={{ color: textColor }}>
                     {btn.text}
                   </Text>
                 </TouchableOpacity>

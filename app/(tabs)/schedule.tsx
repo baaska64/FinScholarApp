@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useCallback, useMemo, useRef, useDeferredValue, memo, startTransition } from 'react';
-import { View, Text, ScrollView, TouchableOpacity, Image, AppState, StyleSheet } from 'react-native';
+import { View, Text, ScrollView, TouchableOpacity, AppState, StyleSheet } from 'react-native';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import AsyncStorage from '@react-native-async-storage/async-storage';
@@ -20,6 +20,7 @@ import PremiumPaywallModal from '@/components/PremiumPaywallModal';
 import { ClassDetailsModal, ClassEditModal } from '@/components/schedule/ClassModals';
 import KeyboardSheet from '@/components/ui/KeyboardSheet';
 import Card from '@/components/ui/Card';
+import FinPose from '@/components/ui/FinPose';
 import { AlertService } from '@/components/CustomAlert';
 import { useSemesterContext } from '@/components/SemesterContext';
 import { ensureSubjectExists, refreshHasSchedule, getUnscheduledSubjects } from '@/utils/subjectRegistry';
@@ -1069,10 +1070,7 @@ function EmptyWeek({ theme, tints, onScan, onAdd }: { theme: any; tints: any; on
     return (
         <Card radius={Radius['2xl']} padding={0} style={{ overflow: 'hidden' }}>
             <View style={{ alignItems: 'center', paddingTop: 18, paddingBottom: 10, backgroundColor: tints.schedule.fill, borderBottomWidth: 1, borderBottomColor: tints.schedule.line }}>
-                <View style={{ width: 96, height: 96 }}>
-                    {/* The PNG is transparent, so it needs no plate behind it. */}
-                    <Image source={require('../../assets/images/confused.png')} style={{ width: 96, height: 96 }} resizeMode="contain" />
-                </View>
+                <FinPose pose="puzzled" height={70} />
             </View>
             <View style={{ padding: 16 }}>
                 <Text style={{ fontFamily: 'Nunito_900Black', fontSize: 16.5, color: theme.text, textAlign: 'center' }}>No classes yet</Text>

@@ -22,6 +22,7 @@ import SectionHeader from '@/components/ui/SectionHeader';
 import AnimatedPressable from '@/components/ui/AnimatedPressable';
 import Badge from '@/components/ui/Badge';
 import Card from '@/components/ui/Card';
+import FinPose, { FinPoseName } from '@/components/ui/FinPose';
 import ProgressBar from '@/components/ui/ProgressBar';
 import { SyncService } from '@/services/SyncService';
 import { AlertService } from '@/components/CustomAlert';
@@ -1232,11 +1233,9 @@ export default function DashboardScreen() {
                                 ahead. Brand wash rather than the green one —
                                 this is the screen's mascot moment, so it should
                                 be in the app's own colour. */}
-                            <Image
-                                source={require('../../assets/images/happy.png')}
-                                style={{ width: 56, height: 56, marginRight: 13 }}
-                                resizeMode="contain"
-                            />
+                            <View style={{ marginRight: 13 }}>
+                                <FinPose pose="cheer" height={46} />
+                            </View>
                             <View style={{ flex: 1 }}>
                                 <Text style={{ fontFamily: 'Nunito_800ExtraBold', fontSize: 15, color: theme.text }}>
                                     You are all caught up
@@ -1481,7 +1480,7 @@ export default function DashboardScreen() {
                             return (
                                 <QuietState
                                     theme={theme} isDark={isDark} tint={tints.attendance}
-                                    image={require('../../assets/images/studying.png')}
+                                    fin="cheer"
                                     title="All clear"
                                     body="No pending tasks. You're all caught up."
                                 />
@@ -1608,7 +1607,7 @@ export default function DashboardScreen() {
                             return (
                                 <QuietState
                                     theme={theme} isDark={isDark} tint={tints.schedule}
-                                    image={require('../../assets/images/studying.png')}
+                                    fin="rest"
                                     title="Clear skies"
                                     body="No upcoming events. Smooth sailing ahead."
                                 />
@@ -1825,7 +1824,8 @@ interface QuietStateProps {
     tint: { fill: string; line: string; ink: string; solid: string };
     /** Either an Ionicon name or an image source — never both. */
     icon?: keyof typeof Ionicons.glyphMap;
-    image?: any;
+    /** A small Fin in place of the icon. */
+    fin?: FinPoseName;
     title: string;
     body: string;
 }
@@ -1836,11 +1836,13 @@ interface QuietStateProps {
  * full of real work. Earlier this was a full card, which meant two empty
  * sections could dominate the whole screen.
  */
-function QuietState({ theme, isDark, tint, icon, image, title, body }: QuietStateProps) {
+function QuietState({ theme, isDark, tint, icon, fin, title, body }: QuietStateProps) {
     return (
         <View style={{ flexDirection: 'row', alignItems: 'center', paddingVertical: 9, paddingHorizontal: 2 }}>
-            {image ? (
-                <Image source={image} style={{ width: 26, height: 26, marginRight: 9, opacity: 0.75 }} resizeMode="contain" />
+            {fin ? (
+                <View style={{ marginRight: 9, opacity: 0.85 }}>
+                    <FinPose pose={fin} height={24} />
+                </View>
             ) : (
                 <Ionicons name={icon || 'ellipse-outline'} size={15} color={theme.textTertiary} style={{ marginRight: 9 }} />
             )}
