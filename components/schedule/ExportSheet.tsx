@@ -1,5 +1,5 @@
 import React, { memo, useEffect, useRef, useState } from 'react';
-import { View, Text, TouchableOpacity, Image, ActivityIndicator, useWindowDimensions } from 'react-native';
+import { View, Text, TouchableOpacity, Image, ActivityIndicator, Platform, useWindowDimensions } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { captureRef, releaseCapture } from 'react-native-view-shot';
 import * as MediaLibrary from 'expo-media-library';
@@ -94,7 +94,11 @@ function ExportSheet({ visible, onClose, isDark, classes, termName, yearName, te
         if (!shot || saving) return;
         setSaving(true);
         try {
-            const { status } = await MediaLibrary.requestPermissionsAsync(true);
+            // Android 13+ saves into MediaStore with no permission at all; the
+            // READ_MEDIA_* permissions are blocked in app.json (Play's photo
+            // policy), so only older Androids ask, and only for write access.
+            const needsWrite = Platform.OS !== 'android' || Number(Platform.Version) < 33;
+            const status = needsWrite ? (await MediaLibrary.requestPermissionsAsync(true)).status : 'granted';
             if (status !== 'granted') {
                 AlertService.alert('Photos access needed', 'Allow FinScholar to add photos so it can save your schedule.');
                 return;
