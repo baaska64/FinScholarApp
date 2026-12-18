@@ -313,7 +313,7 @@ export default function PremiumPaywallModal({
                                             and{' '}
                                             <Text 
                                                 className="text-indigo-400 underline" 
-                                                onPress={() => WebBrowser.openBrowserAsync('https://www.freeprivacypolicy.com/live/19538461-5bec-44dd-b1fc-a7eda546e0fd')}
+                                                onPress={() => WebBrowser.openBrowserAsync('https://baaska64.github.io/finscholar-site/privacy/')}
                                             >
                                                 Privacy Policy
                                             </Text>. Subscriptions automatically renew unless canceled.

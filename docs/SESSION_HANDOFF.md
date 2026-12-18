@@ -4,23 +4,20 @@ Pickup note & runbook for the next session. Everything below is committed on bra
 
 ---
 
-## ▶ Next session: do §0 in the browser, with the user
+## ✅ Done 2026-12-18 (browser session with the user)
 
-The user's plan: "open up the browser, I'll log in, and we go from there." So:
+- **§0.1 webhook locked.** RevenueCat Authorization header + Supabase secret `REVENUECAT_WEBHOOK_AUTH` set (user pasted both; the value exists only in those two places). Verified: RevenueCat *Send test event* → 200, unauthenticated `curl -X POST …/functions/v1/revenuecat` → 401.
+- **§0.2 privacy policy self-hosted** on GitHub Pages instead of FreePrivacyPolicy: repo `baaska64/finscholar-site` (public, local clone `E:\FinScholar-site`, plain HTML, `.nojekyll`). Pages: `https://baaska64.github.io/finscholar-site/` → `privacy/` (full policy incl. AI/Gemini, RevenueCat, install id, Data Privacy Act rights) and `delete-account/` (email request flow, what is deleted/kept). Edit + `git push` to update; live in ~1 min. Paywall link in `components/PremiumPaywallModal.tsx` swapped; Play **Privacy policy URL** swapped.
+- **§0.3 Data safety submitted** (with privacy URL + trader status, in review on 2026-12-18): account creation = username/password + **OAuth**; delete-account URL = the new page; collected: Email, **Purchase history**, Photos, Other UGC, **Device or other IDs** (install id; app functionality + fraud prevention); shared: Photos + Other UGC (Gemini); all new types not ephemeral, optional. Watch for a Play policy email.
+- **§0.4 skipped:** "Prevent use of leaked passwords" is Pro-plan only. Free alternative if wanted: raise minimum password length 6 → 8 (Auth → Email).
+- **Rule kept:** Claude never types secrets; it generates them into the scratchpad and the user pastes. Supabase MCP has no secrets tool.
 
-1. **Open the browser** (Claude in Chrome or the built-in browser, whichever this session has) with one tab each:
-   - `https://app.revenuecat.com` (RevenueCat — email/password login)
-   - `https://play.google.com/console` (Play Console — the developer Google account)
-   - `https://app.freeprivacypolicy.com` (FreePrivacyPolicy — the account that made policy `19538461-…`)
-   - `https://supabase.com/dashboard/project/rkoeciiwqolgcjduhdqz` (Supabase — only needed for §0.4)
-2. **Stop and let the user sign in to each.** Never ask for, type or store their passwords. All four were signed out when checked on 2026-12-18.
-3. Then work through §0 in order. What was agreed:
-   - **§0.1 webhook:** generate one long random string (e.g. `node -e "console.log(require('crypto').randomBytes(32).toString('base64url'))"`; write it to the scratchpad and keep it out of chat and git). Set it in **RevenueCat first** (browser), **then** the Supabase secret. With the secret missing the function accepts every request, so this order rejects no webhooks. For Supabase, prefer the Supabase MCP tool `create_edge_function_secret` (project `rkoeciiwqolgcjduhdqz`, name `REVENUECAT_WEBHOOK_AUTH`). It makes the **user** paste the value into a Supabase dialog, because the value never passes through the AI, so hand them the scratchpad file path. Or set it in the Supabase dashboard tab. **Verify:** RevenueCat → the webhook → **Send test event** → expect 200. Then check that an unauthenticated `curl -X POST <function url>` gets **401**.
-   - **§0.2 privacy policy:** edit the policy in FreePrivacyPolicy, add the AI section, republish, then reload the live link to confirm the text is there. If there's no edit option, write a self-hosted policy and swap the link in `components/PremiumPaywallModal.tsx` and the Play listing.
-   - **§0.3 Data safety:** fill it in as listed, then **stop before Submit** so the user can look it over. Submitting is their click.
-   - **§0.4 leaked passwords:** a Supabase dashboard toggle (skip it if it's behind a paid plan).
-   - **§0.5 logout check:** the phone has to be signed in to a real account, so the user signs in on RMX1971. Claude drives the rest over ADB (airplane mode / wait, `am force-stop`, relaunch, screenshot: expect Home).
-4. Afterwards: push the branch and open the PR (§4.3), then build only on the user's explicit "go" (§4.4).
+## ▶ Next session
+
+1. **§0.5 logout check:** the user signs in to a real account on RMX1971; Claude drives the rest over ADB (airplane mode / wait > 1 h, `am force-stop`, relaunch, screenshot: expect Home, not Welcome).
+2. Commit the paywall-link + handoff changes (if not yet), then push `v1.1.0-overhaul` and open the PR (§4.3) — confirm with the user before pushing.
+3. Build only on the user's explicit "go" (§4.4).
+4. Check Play's review of the 2026-12-18 App content submission (privacy URL, Data safety, trader status).
 
 ---
 
@@ -107,9 +104,9 @@ The user's plan: "open up the browser, I'll log in, and we go from there." So:
 ## 4. Next steps (v1.1.0 ship checklist)
 
 1. ~~Device QA~~ ✅ · ~~Release notes & store graphics~~ ✅
-2. **User to-dos in §0** (webhook secret first) — done together in the browser, see "▶ Next session".
+2. ~~User to-dos §0.1–0.4~~ ✅ (2026-12-18). Left: **§0.5 logout check** on RMX1971 with a real account.
 3. **Merge `v1.1.0-overhaul` → `main`:** push the branch (5 commits ahead of origin) and open a PR (confirm with the user before pushing).
 4. **Build & stage (needs explicit user "go"):** `eas build -p android --profile production --auto-submit` (draft on Play), then `node scripts/play-store-sync.mjs sync --images --commit` and `node scripts/play-store-sync.mjs release-notes --track production --commit`; user clicks **Roll out**.
-5. **After publish:** bump Supabase `app_versions.latest_version` `"1.0.7"` → `"1.1.0"`; Play Console: **Declare your trader status** before Feb 2027, optionally pause the old `alpha` track, optionally delete unused GCP key `18252c69d40c5ef9114bfda3296ae22d7201f9bb`.
+5. **After publish:** bump Supabase `app_versions.latest_version` `"1.0.7"` → `"1.1.0"`; Play Console: trader status was submitted 2026-12-18 (confirm it passed review), optionally pause the old `alpha` track, optionally delete unused GCP key `18252c69d40c5ef9114bfda3296ae22d7201f9bb`.
 6. **Optional / later:** build the AI flashcard maker (`docs/AI_FLASHCARDS.md`); eyeball the Fin states that need specific data (Grades empty panels, Study session ends, Academic Manager no-years, DayAgenda no-classes day); consider a separate daily bucket for flashcard generation if scans get crowded out.
 7. **Freeze FinScholar** (bugfixes only) and start Project #2 from [docs/NEXT_PROJECT_IDEAS.md](./NEXT_PROJECT_IDEAS.md).
