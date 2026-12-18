@@ -1,6 +1,6 @@
 # FinScholar Session Handoff (2026-12-18)
 
-Pickup note & runbook for the next session. Everything below is committed on branch **`v1.1.0-overhaul`** (zero AI attribution), verified (`npx tsc --noEmit` clean, **862 tests** passing), documented in [APP_CONTEXT.md](../APP_CONTEXT.md), and AST-indexed in `graphify-out/graph.json`. Supabase changes are **live** on project `rkoeciiwqolgcjduhdqz`. Git: the branch tracks `origin/v1.1.0-overhaul` but is **5 commits ahead** of it (7 ahead of `main`) — push before opening the PR.
+Pickup note & runbook for the next session. **1.1.0 is merged to `main`** (PR [#4](https://github.com/baaska64/FinScholarApp/pull/4), 11 commits, zero AI attribution); work continues on branch **`post-1.1.0`** (from `main`). Verified: `npx tsc --noEmit` clean, **862 tests** passing; documented in [APP_CONTEXT.md](../APP_CONTEXT.md); AST-indexed in `graphify-out/graph.json`. Supabase changes are **live** on project `rkoeciiwqolgcjduhdqz`.
 
 ---
 
@@ -14,43 +14,34 @@ Pickup note & runbook for the next session. Everything below is committed on bra
 
 ## ▶ Next session
 
-**State at end of 2026-12-18:** PR [#4](https://github.com/baaska64/FinScholarApp/pull/4) open (`v1.1.0-overhaul` → `main`, pushed). Build **1.1.0 (versionCode 26)** is on Play **production as a draft** with release notes; also live on **alpha** and **internal** (promoted so no track serves the old READ_MEDIA bundle). New store listing (title, texts, 8 screenshots, feature graphic) committed. One batch in Publishing overview: App content (privacy URL, Data safety, trader status) + alpha 1.1.0 + listing — in quick checks / review.
+**State at end of 2026-12-18**
+- **In Google review (restarted 2026-12-18, one batch):** production release **1.1.0 (versionCode 26, 100% rollout)** + new store listing (title "FinScholar: Grades & Schedule", texts, 8 screenshots, feature graphic) + App content (privacy URL, Data safety, trader status) + alpha 1.1.0. Internal already serves 26. Expect approval in hours–a day; Google emails the developer account. If anything is rejected, read the email/Publishing overview first.
+- **PR #4 merged** into `main`.
+- Phone RMX1971 was **not connected** (Wireless debugging off) — no device test of build 26 yet.
 
-**Play photo-policy fix (2026-12-18):** Play blocked the App content submission over `READ_MEDIA_IMAGES/VIDEO`. `app.json` now has `android.blockedPermissions` (all `READ_MEDIA_*` + unused `RECORD_AUDIO`), `expo-media-library` plugin `granularPermissions: []`, and `ExportSheet` skips the permission prompt on Android 13+. Production still serves build 24 (old permissions) until the user rolls out 26 — if Play keeps flagging after review, that is why.
+**First, check:** `npm run play:verify` → production should show `1.1.0 [26] (completed)`. Then:
+1. **Bump the in-app update prompt:** Supabase `app_versions.latest_version` `"1.0.7"` → `"1.1.0"` (only once 1.1.0 is live, or users get prompted for a version they can't install).
+2. **Device checks (user signs in first; enables Settings → Developer options → Wireless debugging):**
+   - §0.5 logout check: signed-in account, airplane mode / wait > 1 h, `adb shell am force-stop com.lalex.finscholar`, relaunch, screenshot → expect Home, not Welcome.
+   - Poster save on Android 13+ with the Play build (Schedule → export → Save): must save with **no permission prompt** (native change in build 26, untested on device).
+3. Optional: delete unused GCP key `18252c69d40c5ef9114bfda3296ae22d7201f9bb` (ask first); alpha can stay on 1.1.0; Supabase Auth minimum password length 6 → 8 (free alternative to leaked-password check).
+4. Then per §4: freeze FinScholar (bugfixes only) and start Project #2 from [docs/NEXT_PROJECT_IDEAS.md](./NEXT_PROJECT_IDEAS.md) — or, if continuing FinScholar, the AI flashcard maker ([docs/AI_FLASHCARDS.md](./AI_FLASHCARDS.md)) as its own session.
 
-**New script command:** `node scripts/play-store-sync.mjs promote --track <alpha|internal> --version-code <n> [--commit]` puts an uploaded bundle on a testing track.
+**Play photo-policy fix (2026-12-18):** Play blocked submission over `READ_MEDIA_IMAGES/VIDEO` ("use the system photo picker"; it checks bundles on *every* track). `app.json` has `android.blockedPermissions` (all `READ_MEDIA_*` + unused `RECORD_AUDIO`), `expo-media-library` plugin `granularPermissions: []`, and `ExportSheet` skips the permission prompt on Android 13+. Verify a manifest without a build: `npx expo config --type introspect --json` and look for `tools:node: remove`. Never re-add those permissions.
 
-**User-only steps:**
-1. **Roll out** production 1.1.0 (26) in Play Console, ideally after the batch above is approved.
-2. If Publishing overview shows the batch not sent, click **Submit**.
-3. **Merge PR #4.**
-4. Sign in to a real account on RMX1971 → Claude runs the §0.5 logout check over ADB and checks the poster save on Android 13+ (native change, untested on device).
+**New script command:** `node scripts/play-store-sync.mjs promote --track <alpha|internal> --version-code <n> [--commit]` puts an uploaded bundle on a testing track (used to replace old bundles on alpha/internal).
 
-**Claude after rollout:** bump `app_versions.latest_version` → `"1.1.0"`; optionally delete GCP key `18252c69…` (ask); alpha can stay on 1.1.0.
-
----
-
-## 0. User to-dos (now done together in the browser — see above)
-
-1. **Lock the RevenueCat webhook (security — do first).** Until this is done, anyone who knows the webhook URL can POST a fake `INITIAL_PURCHASE` and give any user id Premium. The fix is deployed (`revenuecat` v3) and switches on by itself once the secret exists.
-   - Pick one long random string.
-   - **RevenueCat:** Project settings → Integrations → **Webhooks** → **Authorization header** = that string. Do this first; it's harmless while the secret is unset.
-   - **Supabase:** Dashboard → Edge Functions → **Secrets** → add `REVENUECAT_WEBHOOK_AUTH` = the same string. Enforcement starts here.
-2. **Hosted Privacy Policy** (the paywall links `https://www.freeprivacypolicy.com/live/19538461-5bec-44dd-b1fc-a7eda546e0fd`). FreePrivacyPolicy's edit flow could not be confirmed from docs; typical flow: sign in at freeprivacypolicy.com with the account that made it → your policies → open this one → edit/update → add an **"AI features"** section → save/republish → reload the live link to confirm. Text to paste:
-   > When you use an AI feature (schedule, syllabus or calendar scanning, or AI flashcards), the photo or text you submit is sent to Google's Gemini API to be processed. Google may use this content to improve its services. Only the content you choose to submit is sent; your grades, schedule and account details are not. To keep the service available to everyone, AI features have a daily request limit, counted by account or, for guests, by a random per-install identifier.
-
-   If there is no edit option (some free generators only regenerate): ask the next session to write a full policy for self-hosting, then swap the link in `components/PremiumPaywallModal.tsx` and the Play listing.
-3. **Play Console → Data safety.** [Play Console](https://play.google.com/console) → FinScholar → **Policy and programs → App content → Data safety → Manage** ([Google's guide](https://support.google.com/googleplay/android-developer/answer/10787469?hl=en)):
-   - "Does your app collect or share any of the required user data types?" → **Yes** (keep existing answers, e.g. email for accounts).
-   - Add **Photos and videos → Photos** and **App activity → Other user-generated content**.
-   - For each → **Start**: Collected **yes** · Shared **yes** (Google may use it for its own products, so it is a third party here — don't tick only "Collected") · Processed ephemerally **No** · **Optional** · Purpose **App functionality**.
-   - **Save** → **Submit** (drafts can be saved).
-4. *(Optional)* Supabase → Authentication → Sign In / Providers → Email → **Prevent use of leaked passwords** (may need a paid plan).
-5. *(Worth one real check)* The random-logout fix is not device-verified with a real account: sign in, wait > 1 h (or use airplane mode), fully close and reopen the app → expect Home, not Welcome.
+**Browser workflow that worked:** open the consoles in the built-in browser, the user signs in, Claude fills forms and stops at publish/rollout/merge/submit buttons for the user's click. Play Console accordions shift on expand — click one control, then screenshot; verify dialog state with a read-only JS dump of checkbox states.
 
 ---
 
-## 1. Completed 2026-12-17 (this session) — commits `3a00670`, `d5f1d63`, `4ac0d50`, `a7cf451` + the early-bird/handoff commit
+## 0. User to-dos — all done 2026-12-18
+
+Webhook secret, self-hosted privacy policy, Data safety, trader status: see "✅ Done" above. Leaked-password protection skipped (Pro plan). Logout check moved to "▶ Next session".
+
+---
+
+## 1. Completed 2026-12-17 (previous session) — commits `3a00670`, `d5f1d63`, `4ac0d50`, `a7cf451` + the early-bird/handoff commit
 
 **Device QA (ship checklist step 1) — done on RMX1971**
 - **Fresh install:** found & fixed a ship bug — the intro was presented *over Welcome* because `unstable_settings.initialRouteName: '(tabs)'` mounts the tabs beneath Welcome; `useIntroGate` now waits for the `(tabs)` route to be **focused** (`shouldPresentIntro({…, tabsFocused})`, test `O4.6b`). Verified `Splash → Welcome → Guest → Onboarding (5 steps) → Dashboard → Spotlight 1/7`.
@@ -114,8 +105,8 @@ Pickup note & runbook for the next session. Everything below is committed on bra
 
 1. ~~Device QA~~ ✅ · ~~Release notes & store graphics~~ ✅
 2. ~~User to-dos §0.1–0.4~~ ✅ (2026-12-18). Left: **§0.5 logout check** on RMX1971 with a real account.
-3. **Merge `v1.1.0-overhaul` → `main`:** push the branch (5 commits ahead of origin) and open a PR (confirm with the user before pushing).
-4. **Build & stage (needs explicit user "go"):** `eas build -p android --profile production --auto-submit` (draft on Play), then `node scripts/play-store-sync.mjs sync --images --commit` and `node scripts/play-store-sync.mjs release-notes --track production --commit`; user clicks **Roll out**.
+3. ~~Merge `v1.1.0-overhaul` → `main`~~ ✅ PR #4 merged 2026-12-18.
+4. ~~Build & stage~~ ✅ build 26 staged, listing + notes synced, rollout submitted 2026-12-18 (in review). For the next release: `eas build -p android --profile production --auto-submit` (draft on Play), then `node scripts/play-store-sync.mjs sync --images --commit` and `node scripts/play-store-sync.mjs release-notes --track production --commit`; user clicks **Roll out**.
 5. **After publish:** bump Supabase `app_versions.latest_version` `"1.0.7"` → `"1.1.0"`; Play Console: trader status was submitted 2026-12-18 (confirm it passed review), optionally pause the old `alpha` track, optionally delete unused GCP key `18252c69d40c5ef9114bfda3296ae22d7201f9bb`.
 6. **Optional / later:** build the AI flashcard maker (`docs/AI_FLASHCARDS.md`); eyeball the Fin states that need specific data (Grades empty panels, Study session ends, Academic Manager no-years, DayAgenda no-classes day); consider a separate daily bucket for flashcard generation if scans get crowded out.
 7. **Freeze FinScholar** (bugfixes only) and start Project #2 from [docs/NEXT_PROJECT_IDEAS.md](./NEXT_PROJECT_IDEAS.md).
