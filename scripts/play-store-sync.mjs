@@ -211,6 +211,7 @@ function parseFlags(argv) {
   for (let i = 1; i < args.length; i++) {
     if (args[i] === '--locale' && args[i + 1]) flags.locale = args[++i];
     if (args[i] === '--track' && args[i + 1]) flags.track = args[++i];
+    if (args[i] === '--version-code' && args[i + 1]) flags.versionCode = args[++i];
   }
   return { command, flags };
 }
@@ -389,6 +390,29 @@ async function cmdReleaseNotes(token, pkg, flags) {
   });
 }
 
+// Puts an already-uploaded bundle on another track as a completed release.
+// Play's policy checks run against the bundles on *every* track, so an old
+// testing-track bundle can block a submission until it is replaced.
+async function cmdPromote(token, pkg, flags) {
+  if (!flags.versionCode) throw new Error('promote needs --version-code <n>');
+  if (flags.track === 'production') throw new Error('promote is for testing tracks; production goes through eas submit');
+  console.log(`\nPutting version code ${flags.versionCode} on "${flags.track}" — mode: ${flags.commit ? 'COMMIT' : 'DRY-RUN'}`);
+  await withEdit(token, pkg, async (editId, { markCommitted }) => {
+    await apiRequest(token, 'PUT', `${API_BASE}/applications/${pkg}/edits/${editId}/tracks/${flags.track}`, {
+      body: { track: flags.track, releases: [{ versionCodes: [String(flags.versionCode)], status: 'completed' }] },
+    });
+    if (flags.commit) {
+      const qs = flags.holdReview ? '?changesNotSentForReview=true' : '';
+      await apiRequest(token, 'POST', `${API_BASE}/applications/${pkg}/edits/${editId}:commit${qs}`);
+      markCommitted();
+      console.log(`\n[COMMITTED] "${flags.track}" now serves version code ${flags.versionCode}.`);
+    } else {
+      await apiRequest(token, 'POST', `${API_BASE}/applications/${pkg}/edits/${editId}:validate`);
+      console.log('\n[DRY-RUN OK] Re-run with --commit to apply.');
+    }
+  });
+}
+
 async function main() {
   const { command, flags } = parseFlags(process.argv);
   const pkg = readPackageName();
@@ -402,8 +426,10 @@ async function main() {
     await cmdSync(token, pkg, flags);
   } else if (command === 'release-notes') {
     await cmdReleaseNotes(token, pkg, flags);
+  } else if (command === 'promote') {
+    await cmdPromote(token, pkg, flags);
   } else {
-    throw new Error(`Unknown command "${command}". Supported: verify, sync, release-notes`);
+    throw new Error(`Unknown command "${command}". Supported: verify, sync, release-notes, promote`);
   }
 }
 

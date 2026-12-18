@@ -14,10 +14,19 @@ Pickup note & runbook for the next session. Everything below is committed on bra
 
 ## ▶ Next session
 
-1. **§0.5 logout check:** the user signs in to a real account on RMX1971; Claude drives the rest over ADB (airplane mode / wait > 1 h, `am force-stop`, relaunch, screenshot: expect Home, not Welcome).
-2. Commit the paywall-link + handoff changes (if not yet), then push `v1.1.0-overhaul` and open the PR (§4.3) — confirm with the user before pushing.
-3. Build only on the user's explicit "go" (§4.4).
-4. Check Play's review of the 2026-12-18 App content submission (privacy URL, Data safety, trader status).
+**State at end of 2026-12-18:** PR [#4](https://github.com/baaska64/FinScholarApp/pull/4) open (`v1.1.0-overhaul` → `main`, pushed). Build **1.1.0 (versionCode 26)** is on Play **production as a draft** with release notes; also live on **alpha** and **internal** (promoted so no track serves the old READ_MEDIA bundle). New store listing (title, texts, 8 screenshots, feature graphic) committed. One batch in Publishing overview: App content (privacy URL, Data safety, trader status) + alpha 1.1.0 + listing — in quick checks / review.
+
+**Play photo-policy fix (2026-12-18):** Play blocked the App content submission over `READ_MEDIA_IMAGES/VIDEO`. `app.json` now has `android.blockedPermissions` (all `READ_MEDIA_*` + unused `RECORD_AUDIO`), `expo-media-library` plugin `granularPermissions: []`, and `ExportSheet` skips the permission prompt on Android 13+. Production still serves build 24 (old permissions) until the user rolls out 26 — if Play keeps flagging after review, that is why.
+
+**New script command:** `node scripts/play-store-sync.mjs promote --track <alpha|internal> --version-code <n> [--commit]` puts an uploaded bundle on a testing track.
+
+**User-only steps:**
+1. **Roll out** production 1.1.0 (26) in Play Console, ideally after the batch above is approved.
+2. If Publishing overview shows the batch not sent, click **Submit**.
+3. **Merge PR #4.**
+4. Sign in to a real account on RMX1971 → Claude runs the §0.5 logout check over ADB and checks the poster save on Android 13+ (native change, untested on device).
+
+**Claude after rollout:** bump `app_versions.latest_version` → `"1.1.0"`; optionally delete GCP key `18252c69…` (ask); alpha can stay on 1.1.0.
 
 ---
 
