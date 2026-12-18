@@ -1,16 +1,35 @@
 # FinScholar Session Handoff (2026-12-18)
 
-Pickup note & runbook for the next session. Everything below is committed on branch **`v1.1.0-overhaul`** (not pushed; zero AI attribution), verified (`npx tsc --noEmit` clean, **862 tests** passing), documented in [APP_CONTEXT.md](../APP_CONTEXT.md), and AST-indexed in `graphify-out/graph.json`. Supabase changes are **live** on project `rkoeciiwqolgcjduhdqz`.
+Pickup note & runbook for the next session. Everything below is committed on branch **`v1.1.0-overhaul`** (zero AI attribution), verified (`npx tsc --noEmit` clean, **862 tests** passing), documented in [APP_CONTEXT.md](../APP_CONTEXT.md), and AST-indexed in `graphify-out/graph.json`. Supabase changes are **live** on project `rkoeciiwqolgcjduhdqz`. Git: the branch tracks `origin/v1.1.0-overhaul` but is **5 commits ahead** of it (7 ahead of `main`) — push before opening the PR.
 
 ---
 
-## 0. Start here — user to-dos (cannot be done from a session)
+## ▶ Next session: do §0 in the browser, with the user
+
+The user's plan: "open up the browser, I'll log in, and we go from there." So:
+
+1. **Open the browser** (Claude in Chrome or the built-in browser, whichever this session has) with one tab each:
+   - `https://app.revenuecat.com` (RevenueCat — email/password login)
+   - `https://play.google.com/console` (Play Console — the developer Google account)
+   - `https://app.freeprivacypolicy.com` (FreePrivacyPolicy — the account that made policy `19538461-…`)
+   - `https://supabase.com/dashboard/project/rkoeciiwqolgcjduhdqz` (Supabase — only needed for §0.4)
+2. **Stop and let the user sign in to each.** Never ask for, type or store their passwords. All four were signed out when checked on 2026-12-18.
+3. Then work through §0 in order. What was agreed:
+   - **§0.1 webhook:** generate one long random string (e.g. `node -e "console.log(require('crypto').randomBytes(32).toString('base64url'))"`; write it to the scratchpad and keep it out of chat and git). Set it in **RevenueCat first** (browser), **then** the Supabase secret. With the secret missing the function accepts every request, so this order rejects no webhooks. For Supabase, prefer the Supabase MCP tool `create_edge_function_secret` (project `rkoeciiwqolgcjduhdqz`, name `REVENUECAT_WEBHOOK_AUTH`). It makes the **user** paste the value into a Supabase dialog, because the value never passes through the AI, so hand them the scratchpad file path. Or set it in the Supabase dashboard tab. **Verify:** RevenueCat → the webhook → **Send test event** → expect 200. Then check that an unauthenticated `curl -X POST <function url>` gets **401**.
+   - **§0.2 privacy policy:** edit the policy in FreePrivacyPolicy, add the AI section, republish, then reload the live link to confirm the text is there. If there's no edit option, write a self-hosted policy and swap the link in `components/PremiumPaywallModal.tsx` and the Play listing.
+   - **§0.3 Data safety:** fill it in as listed, then **stop before Submit** so the user can look it over. Submitting is their click.
+   - **§0.4 leaked passwords:** a Supabase dashboard toggle (skip it if it's behind a paid plan).
+   - **§0.5 logout check:** the phone has to be signed in to a real account, so the user signs in on RMX1971. Claude drives the rest over ADB (airplane mode / wait, `am force-stop`, relaunch, screenshot: expect Home).
+4. Afterwards: push the branch and open the PR (§4.3), then build only on the user's explicit "go" (§4.4).
+
+---
+
+## 0. User to-dos (now done together in the browser — see above)
 
 1. **Lock the RevenueCat webhook (security — do first).** Until this is done, anyone who knows the webhook URL can POST a fake `INITIAL_PURCHASE` and give any user id Premium. The fix is deployed (`revenuecat` v3) and switches on by itself once the secret exists.
    - Pick one long random string.
-   - **Supabase:** Dashboard → Edge Functions → **Secrets** → add `REVENUECAT_WEBHOOK_AUTH` = that string.
-   - **RevenueCat:** Project settings → Integrations → **Webhooks** → **Authorization header** = the same string.
-   - Do both at about the same time (webhooks between the two steps are rejected with 401).
+   - **RevenueCat:** Project settings → Integrations → **Webhooks** → **Authorization header** = that string. Do this first; it's harmless while the secret is unset.
+   - **Supabase:** Dashboard → Edge Functions → **Secrets** → add `REVENUECAT_WEBHOOK_AUTH` = the same string. Enforcement starts here.
 2. **Hosted Privacy Policy** (the paywall links `https://www.freeprivacypolicy.com/live/19538461-5bec-44dd-b1fc-a7eda546e0fd`). FreePrivacyPolicy's edit flow could not be confirmed from docs; typical flow: sign in at freeprivacypolicy.com with the account that made it → your policies → open this one → edit/update → add an **"AI features"** section → save/republish → reload the live link to confirm. Text to paste:
    > When you use an AI feature (schedule, syllabus or calendar scanning, or AI flashcards), the photo or text you submit is sent to Google's Gemini API to be processed. Google may use this content to improve its services. Only the content you choose to submit is sent; your grades, schedule and account details are not. To keep the service available to everyone, AI features have a daily request limit, counted by account or, for guests, by a random per-install identifier.
 
@@ -88,8 +107,8 @@ Pickup note & runbook for the next session. Everything below is committed on bra
 ## 4. Next steps (v1.1.0 ship checklist)
 
 1. ~~Device QA~~ ✅ · ~~Release notes & store graphics~~ ✅
-2. **User to-dos in §0** (webhook secret first).
-3. **Merge `v1.1.0-overhaul` → `main`:** push the branch and open a PR (confirm with the user before pushing).
+2. **User to-dos in §0** (webhook secret first) — done together in the browser, see "▶ Next session".
+3. **Merge `v1.1.0-overhaul` → `main`:** push the branch (5 commits ahead of origin) and open a PR (confirm with the user before pushing).
 4. **Build & stage (needs explicit user "go"):** `eas build -p android --profile production --auto-submit` (draft on Play), then `node scripts/play-store-sync.mjs sync --images --commit` and `node scripts/play-store-sync.mjs release-notes --track production --commit`; user clicks **Roll out**.
 5. **After publish:** bump Supabase `app_versions.latest_version` `"1.0.7"` → `"1.1.0"`; Play Console: **Declare your trader status** before Feb 2027, optionally pause the old `alpha` track, optionally delete unused GCP key `18252c69d40c5ef9114bfda3296ae22d7201f9bb`.
 6. **Optional / later:** build the AI flashcard maker (`docs/AI_FLASHCARDS.md`); eyeball the Fin states that need specific data (Grades empty panels, Study session ends, Academic Manager no-years, DayAgenda no-classes day); consider a separate daily bucket for flashcard generation if scans get crowded out.
