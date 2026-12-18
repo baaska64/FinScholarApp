@@ -8,6 +8,7 @@ import { Calculator } from '../../utils/calculator';
 import { supabase } from '../../services/supabaseClient';
 import { AlertService } from '@/components/CustomAlert';
 import Card from '@/components/ui/Card';
+import FinPose, { FinPoseName } from '@/components/ui/FinPose';
 import AnimatedPressable from '@/components/ui/AnimatedPressable';
 import KeyboardSheet from '@/components/ui/KeyboardSheet';
 import SectionHeader from '@/components/ui/SectionHeader';
@@ -18,7 +19,10 @@ import GroupSheet from '@/components/ledger/GroupSheet';
 import SubjectSheet, { SubjectDraft } from '@/components/ledger/SubjectSheet';
 import { getTheme, getTints, getBrand, Radius } from '@/constants/Theme';
 import { getGradeTierColor, getGradeTierLabel, getGradeTierWash } from '@/utils/gradeTiers';
+import { downscaleForAIUpload, invokeAiFunction } from '@/utils/aiImage';
+import { friendlyScanError } from '@/utils/scannerErrors';
 import { useTabBarHeight } from '@/components/CustomTabBar';
+import AiPrivacyNote from '@/components/ui/AiPrivacyNote';
 import {
     generateId,
     weightSummary,
@@ -155,7 +159,7 @@ function ItemRow({
                 {hasParts ? (
                     <NumberTile small={depth > 0} value={pct === null ? '—' : `${Math.round(pct)}%`} caption="PARTS" fill={wash.fill} line={wash.line} ink={color} />
                 ) : pct === null ? (
-                    <NumberTile small={depth > 0} value="—" caption={`OF ${trimNumber(item.max ?? 100)}`} fill="transparent" line={isDark ? '#464d75' : '#c3c8d9'} ink={theme.textTertiary} dashed />
+                    <NumberTile small={depth > 0} value="—" caption={`OF ${trimNumber(item.max ?? 100)}`} fill="transparent" line={isDark ? '#39425a' : '#c3c8d9'} ink={theme.textTertiary} dashed />
                 ) : (
                     <NumberTile small={depth > 0} value={trimNumber(item.score)} caption={`OF ${trimNumber(item.max ?? 100)}`} fill={wash.fill} line={wash.line} ink={color} />
                 )}
@@ -209,21 +213,17 @@ function ItemRow({
     );
 }
 
-const FIN_HAPPY = require('../../assets/images/happy.png');
-const FIN_THINKING = require('../../assets/images/FinSights.png');
-const FIN_CONFUSED = require('../../assets/images/confused.png');
-
 /** Width the outlook zone keeps clear for Fin. */
 const FIN_ROOM = 96;
 
 /** Fin's mood per outcome — the pose says it before the words do. */
-const FIN_POSE: Record<OutlookKind, any> = {
-    reached: FIN_HAPPY,
-    'on-course': FIN_THINKING,
-    'passed-only': FIN_THINKING,
-    'no-room': FIN_THINKING,
-    'pass-only': FIN_CONFUSED,
-    lost: FIN_CONFUSED,
+const FIN_POSE: Record<OutlookKind, FinPoseName> = {
+    reached: 'cheer',
+    'on-course': 'think',
+    'passed-only': 'think',
+    'no-room': 'think',
+    'pass-only': 'puzzled',
+    lost: 'puzzled',
 };
 
 const OUTLOOK_STYLE: Record<OutlookKind, { tint: 'attendance' | 'schedule' | 'tasks' | 'danger'; icon: keyof typeof Ionicons.glyphMap; title: string }> = {
@@ -300,16 +300,21 @@ export default function ActiveSubjectView({ subject, system, onChange, onBack, u
             mediaTypes: ['images'],
             allowsEditing: false,
             base64: true,
-            quality: 0.8,
+            quality: 0.85,
         });
-        if (!result.canceled) {
-            setAutoConfigImage(result.assets[0].uri);
-            if (result.assets[0].base64) setAutoConfigBase64(result.assets[0].base64);
+        if (!result.canceled && result.assets?.[0]) {
+            const prepared = await downscaleForAIUpload(result.assets[0]);
+            if (prepared) {
+                setAutoConfigImage(prepared.uri);
+                setAutoConfigBase64(prepared.dataUrl);
+            } else {
+                AlertService.alert('Error', 'Could not extract image data.');
+            }
         }
     };
 
     const handleAutoConfig = async () => {
-        if (!syllabusText && !autoConfigImage) {
+        if (!syllabusText.trim() && !autoConfigImage) {
             AlertService.alert('Missing Input', 'Please provide a text prompt or upload an image of your syllabus.');
             return;
         }
@@ -323,29 +328,16 @@ export default function ActiveSubjectView({ subject, system, onChange, onBack, u
                 return;
             }
 
-            let base64Data = null;
-            if (autoConfigImage && autoConfigBase64) {
-                let mimeType = 'image/jpeg';
-                if (autoConfigImage.toLowerCase().endsWith('.png')) mimeType = 'image/png';
-                base64Data = `data:${mimeType};base64,${autoConfigBase64}`;
-            }
+            const base64Data = autoConfigImage && autoConfigBase64
+                ? (autoConfigBase64.startsWith('data:') ? autoConfigBase64 : `data:image/jpeg;base64,${autoConfigBase64}`)
+                : null;
 
-            const { data, error: funcError } = await supabase.functions.invoke('parse-syllabus', {
-                body: { textPrompt: syllabusText, base64Data },
+            const data = await invokeAiFunction<any[]>(supabase, 'parse-syllabus', {
+                textPrompt: syllabusText.trim() || undefined,
+                base64Data,
             });
 
-            if (funcError) {
-                let errMsg = funcError.message;
-                try {
-                    if (funcError.context) {
-                        const ctx = await funcError.context.json();
-                        if (ctx && ctx.error) errMsg = ctx.error;
-                    }
-                } catch (e) {}
-                throw new Error(errMsg);
-            }
-
-            if (Array.isArray(data)) {
+            if (Array.isArray(data) && data.length > 0) {
                 const addIds = (items: any[]): any[] => items.map((i) => ({
                     ...i, id: generateId(),
                     components: i.components ? addIds(i.components) : [],
@@ -362,10 +354,10 @@ export default function ActiveSubjectView({ subject, system, onChange, onBack, u
                 setAutoConfigImage(null);
                 setAutoConfigBase64(null);
             } else {
-                throw new Error('Invalid response format from AI.');
+                throw new Error('Could not extract a grading structure from that syllabus.');
             }
         } catch (error: any) {
-            AlertService.alert('AutoConfig Error', error.message || 'An unexpected error occurred.');
+            AlertService.alert('AutoConfig Error', friendlyScanError(error?.message));
         } finally {
             setIsProcessing(false);
         }
@@ -641,9 +633,9 @@ export default function ActiveSubjectView({ subject, system, onChange, onBack, u
                         activeOpacity={0.85}
                         accessibilityRole="button"
                         accessibilityLabel="Open FinSights"
-                        style={{ position: 'absolute', right: -8, bottom: -30, width: 128, height: 128 }}
+                        style={{ position: 'absolute', right: 8, bottom: -10 }}
                     >
-                        <Image source={FIN_POSE[outlook.kind]} style={{ width: 128, height: 128 }} resizeMode="contain" />
+                        <FinPose pose={FIN_POSE[outlook.kind]} height={86} />
                     </TouchableOpacity>
                     <View style={{ flexDirection: 'row', alignItems: 'center' }}>
                         <View style={{ flex: 1 }}>
@@ -768,7 +760,7 @@ export default function ActiveSubjectView({ subject, system, onChange, onBack, u
     const renderPeriod = () => {
         if (!selPeriod) return null;
         const pIndex = selIdx;
-        const pd = Calculator.calculatePeriod(selPeriod, passPct);
+        const pd = Calculator.calculatePeriod(selPeriod, passPct, ungraded);
         const comps: any[] = selPeriod.components || [];
         const cSummary = weightSummary(comps.map((c) => c.weight));
         const pWeight = effectiveWeight(selPeriod.weight, pSummary);
@@ -981,7 +973,7 @@ export default function ActiveSubjectView({ subject, system, onChange, onBack, u
                     style={{
                         flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6, height: 46,
                         borderRadius: Radius.lg, borderWidth: 1, borderStyle: 'dashed',
-                        borderColor: isDark ? '#3d4468' : '#cbd5e1',
+                        borderColor: isDark ? '#2c3444' : '#cbd5e1',
                     }}
                 >
                     <Ionicons name="add" size={16} color={theme.textSecondary} />
@@ -1194,7 +1186,7 @@ export default function ActiveSubjectView({ subject, system, onChange, onBack, u
                             >
                                 {periods.map((per: any, i: number) => {
                                     const active = i === selIdx;
-                                    const pd = Calculator.calculatePeriod(per, passPct);
+                                    const pd = Calculator.calculatePeriod(per, passPct, ungraded);
                                     const wash = getGradeTierWash(pd.percent, isDark, pd.hasData);
                                     const color = getGradeTierColor(pd.percent, isDark, pd.hasData);
                                     return (
@@ -1268,6 +1260,7 @@ export default function ActiveSubjectView({ subject, system, onChange, onBack, u
                 visible={subjectSheetOpen}
                 onClose={() => setSubjectSheetOpen(false)}
                 initial={subjectDraft}
+                system={system}
                 onSave={(d) => {
                     const next = JSON.parse(JSON.stringify(subject));
                     next.name = d.name;
@@ -1293,11 +1286,10 @@ export default function ActiveSubjectView({ subject, system, onChange, onBack, u
                                 alignItems: 'center', justifyContent: 'center',
                                 backgroundColor: theme.surface, borderWidth: 1, borderColor: tints.grades.line,
                             }}>
-                                <Image
-                                    source={require('../../assets/images/FinSights.png')}
-                                    style={{ width: 52, height: 52, transform: [{ translateY: 4 }] }}
-                                    resizeMode="cover"
-                                />
+                                {/* Head and shoulders only; the plate clips the rest. */}
+                                <View style={{ marginTop: 18 }}>
+                                    <FinPose pose="think" height={52} />
+                                </View>
                             </View>
                             <View style={{ flex: 1, marginRight: 8 }}>
                                 <Text style={{ fontFamily: 'Nunito_900Black', fontSize: 20, color: theme.text, letterSpacing: -0.4 }}>FinSights</Text>
@@ -1385,7 +1377,7 @@ export default function ActiveSubjectView({ subject, system, onChange, onBack, u
                         height: 120, borderRadius: Radius.lg, marginBottom: 12,
                         alignItems: 'center', justifyContent: 'center', overflow: 'hidden',
                         borderWidth: 1, borderStyle: autoConfigImage ? 'solid' : 'dashed',
-                        borderColor: autoConfigImage ? theme.cardBorder : (isDark ? '#3d4468' : '#cbd5e1'),
+                        borderColor: autoConfigImage ? theme.cardBorder : (isDark ? '#2c3444' : '#cbd5e1'),
                         backgroundColor: theme.inputBg,
                     }}
                 >
@@ -1432,6 +1424,7 @@ export default function ActiveSubjectView({ subject, system, onChange, onBack, u
                         borderWidth: 1, borderColor: theme.inputBorder,
                     }}
                 />
+                <AiPrivacyNote theme={theme} style={{ marginTop: 12 }} />
             </KeyboardSheet>
         </View>
     );

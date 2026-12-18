@@ -67,7 +67,7 @@ export default function ChangelogModal() {
 
         // Nothing is "new" on a fresh install — the intro already covered it.
         // Record the version silently so the changelog starts from the next update.
-        if (await OnboardingService.isFirstRun()) {
+        if (await OnboardingService.isIntroPendingOrFirstRun()) {
           await AsyncStorage.setItem(CHANGELOG_KEY, CURRENT_VERSION);
           return;
         }

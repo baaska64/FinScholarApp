@@ -25,6 +25,9 @@ import {
   toMinutesOfDay,
   trimTrailingWeeks,
   upcomingItems,
+  getCalendarFocus,
+  describeDaysAway,
+  comingUpItems,
 } from '../utils/calendarModel.ts';
 import { getEventIcon, getEventLabel, getEventTint } from '../components/calendar/calendarTheme.ts';
 
@@ -678,6 +681,57 @@ export function runCalendarTests(describe, test) {
       assert.strictEqual(normalizeEventType(null), 'custom');
       assert.deepStrictEqual(getEventTint('nope', false), getEventTint('custom', false));
       assert.strictEqual(getEventLabel('nope'), EVENT_TYPE_LABELS.custom);
+    });
+  });
+
+  describe('Calendar Suite 10: What the band leads with', () => {
+    const items = () => collectCalendarItems(makeLedger(), ACTIVE);
+
+    test('CAL10.1 Next up skips finished tasks and timed items already past today', () => {
+      // 10:00 on Oct 14: the graded 9:30 quiz is done and past, the all-day
+      // events and the 23:59 lab report are still ahead.
+      const focus = getCalendarFocus(items(), new Date(2025, 9, 14, 10, 0));
+      assert.strictEqual(focus.daysAway, 0);
+      assert.ok(focus.next);
+      assert.notStrictEqual(focus.next.id, 't2', 'a graded task is never next up');
+      assert.strictEqual(focus.next.dateKey, '2025-10-14');
+    });
+
+    test('CAL10.2 The week count covers today plus six days and nothing finished', () => {
+      const focus = getCalendarFocus(items(), new Date(2025, 9, 14, 10, 0));
+      // Oct 14: Midterm exams, Founders Day, Lab report 3 (quiz is graded).
+      // Oct 20 (drop deadline) is day 6, still inside the week.
+      assert.strictEqual(focus.weekCount, 4);
+    });
+
+    test('CAL10.3 Nothing ahead means no next item and an empty week', () => {
+      const focus = getCalendarFocus(items(), new Date(2026, 0, 1));
+      assert.deepStrictEqual(focus, { next: null, daysAway: null, weekCount: 0 });
+    });
+
+    test('CAL10.4 A later item reports how many days away it is', () => {
+      const focus = getCalendarFocus(items(), new Date(2025, 9, 21));
+      assert.strictEqual(focus.next.title, 'Legacy import');
+      assert.strictEqual(focus.daysAway, 13);
+    });
+
+    test('CAL10.6 Coming up is the same filtered list, soonest first, and honours a limit', () => {
+      const today = new Date(2025, 9, 14, 10, 0);
+      const source = items();
+      const all = comingUpItems(source, today);
+      assert.ok(!all.some(i => i.id === 't2'), 'no finished or already-past items');
+      const keys = all.map(i => i.dateKey);
+      assert.deepStrictEqual(keys, [...keys].sort(), 'soonest first');
+      assert.strictEqual(comingUpItems(source, today, 2).length, 2);
+      assert.strictEqual(getCalendarFocus(source, today).next, all[0]);
+    });
+
+    test('CAL10.5 Days away reads as words up close and weeks further out', () => {
+      assert.strictEqual(describeDaysAway(0), 'today');
+      assert.strictEqual(describeDaysAway(1), 'tomorrow');
+      assert.strictEqual(describeDaysAway(4), 'in 4 days');
+      assert.strictEqual(describeDaysAway(9), 'next week');
+      assert.strictEqual(describeDaysAway(35), 'in 5 weeks');
     });
   });
 }

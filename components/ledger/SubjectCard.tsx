@@ -5,7 +5,7 @@ import { Calculator } from '../../utils/calculator';
 import { useColorScheme } from 'nativewind';
 import Card from '@/components/ui/Card';
 import { getTheme, getTints, Radius } from '@/constants/Theme';
-import { getGradeTierColor, getGradeTierWash } from '@/utils/gradeTiers';
+import { getGradeTierColor, getGradeTierWash, getStandingNoun } from '@/utils/gradeTiers';
 import { countScores, UngradedMode } from '@/utils/gradeEntry';
 
 export interface SubjectCardProps {
@@ -92,11 +92,12 @@ export default function SubjectCard({
     }
     const scoresLabel = total === 0 ? 'No grading setup' : `${filled} of ${total} score${total !== 1 ? 's' : ''} in`;
 
+    const standing = getStandingNoun(system);
     const accessibilityLabel = [
         subject?.name,
         isTracked
             ? (res.hasData ? `grade ${displayVal}, score ${p.toFixed(1)} percent` : 'no scores yet')
-            : 'paused, excluded from GWA',
+            : `paused, excluded from ${standing}`,
         units > 0 ? `${units} units` : null,
         scoresLabel,
         hasSchedule ? 'scheduled' : 'no class times yet',
@@ -140,7 +141,7 @@ export default function SubjectCard({
 
                     <Text numberOfLines={1} style={{ fontFamily: 'Nunito_600SemiBold', fontSize: 11.5, color: theme.textTertiary, marginTop: 2 }}>
                         {units > 0 ? `${units} unit${units !== 1 ? 's' : ''} · ` : ''}
-                        {isTracked ? scoresLabel : 'Not counted in GWA'}
+                        {isTracked ? scoresLabel : `Not counted in ${standing}`}
                         {!hasSchedule && <Text style={{ fontFamily: 'Nunito_700Bold', color: tints.tasks.ink }}> · No class times</Text>}
                     </Text>
 
@@ -176,7 +177,7 @@ export default function SubjectCard({
                             width: 24, height: 24, borderRadius: 8,
                             alignItems: 'center', justifyContent: 'center',
                             borderWidth: 2,
-                            borderColor: isSelected ? theme.primary : (isDark ? '#464d75' : '#cbd5e1'),
+                            borderColor: isSelected ? theme.primary : (isDark ? '#39425a' : '#cbd5e1'),
                             backgroundColor: isSelected ? theme.primary : 'transparent',
                         }}
                     >

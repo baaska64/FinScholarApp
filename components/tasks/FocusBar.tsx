@@ -1,9 +1,11 @@
 import React, { useEffect, useRef } from 'react';
-import { View, Text, TouchableOpacity, Image, Animated, Easing } from 'react-native';
+import { View, Text, TouchableOpacity, Animated, Easing } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { useColorScheme } from 'nativewind';
 import ProgressBar from '@/components/ui/ProgressBar';
 import { getTheme, getTints, Radius } from '@/constants/Theme';
+import FinPose, { type FinPoseName } from '@/components/ui/FinPose';
+import AnimatedPressable from '@/components/ui/AnimatedPressable';
 import { formatTimer } from './utils';
 import type { FocusTimer } from './useFocusTimer';
 
@@ -55,11 +57,9 @@ export default function FocusBar({ timer, onOpen }: FocusBarProps) {
         return () => loop.stop();
     }, [timer.isRunning, float]);
 
-    const mascot = timer.isRunning
-        ? require('../../assets/images/studying.png')
-        : timer.timeLeft === 0
-            ? require('../../assets/images/happy.png')
-            : require('../../assets/images/sleeping.png');
+    // On-model poses only (see FinPose): thinking while the clock runs,
+    // cheering when a session lands, resting while it waits.
+    const pose: FinPoseName = timer.isRunning ? 'think' : timer.timeLeft === 0 ? 'cheer' : 'rest';
 
     const caption = timer.taskTitle
         ? timer.taskTitle
@@ -72,9 +72,11 @@ export default function FocusBar({ timer, onOpen }: FocusBarProps) {
                 : `${timer.sessionsCompleted} ${timer.sessionsCompleted === 1 ? 'session' : 'sessions'} today`;
 
     return (
-        <TouchableOpacity
+        <AnimatedPressable
             onPress={onOpen}
-            activeOpacity={0.85}
+            // Scale, never fade: this card sits across the band's edge, and a
+            // translucent press showed that edge through it mid-tap.
+            scaleTo={0.98}
             accessibilityRole="button"
             accessibilityLabel={`Fin's Focus Station. ${formatTimer(timer.timeLeft)} ${timer.isRunning ? 'remaining' : 'ready'}. Opens session settings.`}
             style={{
@@ -84,14 +86,20 @@ export default function FocusBar({ timer, onOpen }: FocusBarProps) {
                 paddingLeft: 8,
                 paddingRight: 12,
                 borderRadius: Radius['2xl'],
-                backgroundColor: tint.fill,
+                // A white card with the app's lip, not a tinted wash: on the tasks
+                // tab it docks across the band's bottom edge, and a wash there
+                // would read as a hole in the band rather than an object on it.
+                backgroundColor: theme.surface,
                 borderWidth: 1,
-                borderColor: tint.line,
-                marginBottom: 16,
+                borderColor: theme.cardBorder,
+                borderBottomWidth: 3,
+                borderBottomColor: theme.lip,
             }}
         >
             <Animated.View style={{ transform: [{ translateY: float }] }}>
-                <Image source={mascot} style={{ width: 54, height: 54 }} resizeMode="contain" />
+                <View style={{ width: 44, alignItems: 'center' }}>
+                    <FinPose pose={pose} height={52} swappable />
+                </View>
             </Animated.View>
 
             <View style={{ flex: 1, marginLeft: 6, marginRight: 10 }}>
@@ -150,6 +158,6 @@ export default function FocusBar({ timer, onOpen }: FocusBarProps) {
             </TouchableOpacity>
 
             <Ionicons name="chevron-forward" size={14} color={tint.ink} style={{ marginLeft: 6, opacity: 0.6 }} />
-        </TouchableOpacity>
+        </AnimatedPressable>
     );
 }

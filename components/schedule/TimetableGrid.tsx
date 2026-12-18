@@ -1,75 +1,38 @@
-import React, { useState, useRef, useEffect, useCallback, useMemo, memo } from 'react';
-import { View, Text, ScrollView, TouchableOpacity, StyleSheet, Alert, useWindowDimensions, Animated, Easing, PanResponder } from 'react-native';
-import { getClassColor, getTheme } from '@/constants/Theme';
-import { SNAP_MINUTES, resolveBlockMove, resolveBlockResize } from '@/utils/quickEdit';
+import React, { useState, useRef, useEffect, useLayoutEffect, useCallback, useMemo, memo } from 'react';
+import { View, Text, ScrollView, TouchableOpacity, Alert, useWindowDimensions, Animated, Easing, PanResponder } from 'react-native';
+import { getClassColor, getTheme, getTints, Radius } from '@/constants/Theme';
+import { resolveBlockMove, resolveBlockResize } from '@/utils/quickEdit';
+import {
+  GRID_DEFAULT_DAYS, clampDaysShown, defaultDaysShown, formatClock, formatClockShort, formatHourLabel, formatSpan,
+  gridMetrics, hourWindow, roomForBlock, stepDaysShown, weekColumns, zoomLabel,
+} from '@/utils/scheduleModel';
+import { appDayIndex } from '@/utils/calendarModel';
 import { Ionicons } from '@expo/vector-icons';
 
 const DAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
 const FULL_DAYS = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'];
-const getHourHeight = (isExport: boolean) => isExport ? 160 : 90;
-const getTimeColWidth = (isExport: boolean) => isExport ? 70 : 44;
-// Responsive day column width: fit all visible days within screen
-const getDayWidth = (numDays: number, isExport: boolean, screenWidth: number) => {
-    if (isExport) return 420;
-    const available = screenWidth - getTimeColWidth(false) - 32;
-    const fitWidth = Math.floor(available / numDays);
-    return Math.max(200, Math.min(fitWidth, 260)); // Extra wide cells for landscape feel
-};
-
-const TYPOGRAPHY = {
-  subjectTitle: { fontSize: 13, fontWeight: '700', lineHeight: 16 },
-  time: { fontSize: 10, fontWeight: '500' }
-};
-
-const getThemeStyles = (isDark: boolean, isExportMode: boolean) => ({
-  gridBg: isDark ? '#0F172A' : '#FCFCFD',
-  headerBg: isDark ? 'rgba(59, 130, 246, 0.12)' : '#EFF6FF',
-  hourBg: isDark ? 'rgba(59, 130, 246, 0.12)' : '#EFF6FF', 
-  gridLine: isDark ? 'rgba(255,255,255,0.08)' : '#E2E8F0',
-  textColor: isDark ? '#F8FAFC' : '#1E293B',
-  timeTextColor: isDark ? '#94A3B8' : '#64748B',
-  outerBorderColor: isDark ? '#3B82F6' : '#60A5FA',
-  borderWidth: 1, 
-  outerBorderWidth: isExportMode ? 0 : 3,
-  borderRadius: isExportMode ? 0 : 20,
-});
-
-const getRoomForClass = (cls: any, allClasses: any[]) => {
-  if (!cls.room) return null;
-  const rooms = cls.room.split(',').map((r: string) => r.trim()).filter(Boolean);
-  if (rooms.length <= 1) return cls.room;
-  
-  if (!allClasses) return rooms[0];
-
-  const siblings = allClasses
-    .filter((c: any) => c.name === cls.name)
-    .sort((a: any, b: any) => {
-      const wa = a.day === 6 ? -1 : a.day;
-      const wb = b.day === 6 ? -1 : b.day;
-      if (wa !== wb) return wa - wb;
-      return a.startHour - b.startHour;
-    });
-    
-  const idx = siblings.findIndex((c: any) => c.id === cls.id);
-  if (idx === -1) return rooms[0];
-  return rooms[idx % rooms.length];
-};
+/** Space above the first hour line, so the first label is not clipped. */
+const TOP_PAD = 10;
 
 const ClassBlock = memo(({
   cls, isDark, isQuickEditMode, isSelected, onToggleSelect,
-  onPressClass, START_HOUR, END_HOUR, displayDayIndices, dayWidth, isExportMode = false, zoomScale = 1,
+  onPressClass, START_HOUR, END_HOUR, displayDayIndices, dayWidth, hourHeight, spacing = 0, nameSize, metaSize,
   appearIndex = 0, appearToken = 0,
   onDragStateChange, onDragPreview, onCommitDrag, dragScroll
 }: any) => {
   // Solid fill in both themes: a wash over grid lines reads as a smudge.
-  const color = getClassColor(cls.colorIdx, isExportMode ? isDark : isDark);
-  const z = isExportMode ? 1 : zoomScale;
+  const color = getClassColor(cls.colorIdx, isDark);
+  // 0 at a fitted week's column width, 1 at a single day: spacing grows with it, a little.
+  const k = spacing;
+  const pad = 4 + 5 * k;
+  const radius = 7 + 5 * k;
+  const badge = 14 + 4 * k;
 
   // Blocks drop in one after another when a scan fills the timetable, so the
   // result reads as "these were just added" rather than appearing all at once.
   const reveal = useRef(new Animated.Value(appearToken ? 0 : 1)).current;
   useEffect(() => {
-    if (isExportMode || !appearToken) {
+    if (!appearToken) {
       reveal.setValue(1);
       return;
     }
@@ -83,9 +46,7 @@ const ClassBlock = memo(({
     });
     anim.start();
     return () => anim.stop();
-  }, [appearToken, appearIndex, isExportMode]);
-
-  const hourHeight = getHourHeight(isExportMode) * z;
+  }, [appearToken, appearIndex]);
 
   // ── Direct manipulation ───────────────────────────────────────────────────
   // Moving a block used to mean tapping the nudge buttons: shifting a class by
@@ -112,9 +73,9 @@ const ClassBlock = memo(({
   const lift = useRef(new Animated.Value(1)).current;
 
   const shown = ghost || cls;
-  const top = (shown.startHour - START_HOUR) * hourHeight + (10 * z);
+  const top = (shown.startHour - START_HOUR) * hourHeight + TOP_PAD;
   const height = shown.duration * hourHeight;
-  const blockWidth = (dayWidth - (4 * z)) / (cls.maxCol || 1);
+  const blockWidth = (dayWidth - 4) / (cls.maxCol || 1);
   const shownDayIdx = displayDayIndices.indexOf(shown.day);
   const left = (shownDayIdx < 0 ? 0 : shownDayIdx) * dayWidth + ((ghost ? 0 : (cls.col || 0)) * blockWidth);
 
@@ -139,7 +100,7 @@ const ClassBlock = memo(({
   // render's props. Everything they read lives here instead.
   const latest = useRef<any>({});
   latest.current = {
-    cls, dayWidth, hourHeight, START_HOUR, END_HOUR, displayDayIndices, z,
+    cls, dayWidth, hourHeight, START_HOUR, END_HOUR, displayDayIndices,
     isQuickEditMode, onDragStateChange, onDragPreview, onCommitDrag, dragScroll,
   };
   const modeRef = useRef<null | 'lifted' | 'move' | 'resize'>(null);
@@ -268,31 +229,35 @@ const ClassBlock = memo(({
   ).current;
 
   const isDragging = mode === 'move' || mode === 'resize';
-  const canDrag = isQuickEditMode && !isExportMode;
+  const canDrag = isQuickEditMode;
 
-    const formatH = (h: number) => {
-      const totalMins = Math.round(h * 60);
-      const hrs = Math.floor(totalMins / 60);
-      const mins = totalMins % 60;
-      const ampm = hrs >= 12 && hrs < 24 ? 'PM' : 'AM';
-      const displayH = hrs > 12 ? hrs - 12 : (hrs === 0 ? 12 : hrs);
-      return `${displayH}:${mins.toString().padStart(2, '0')} ${ampm}`;
-    };
-
-    const formatDuration = (dur: number) => {
-      const totalMins = Math.round(dur * 60);
-      const hrs = Math.floor(totalMins / 60);
-      const mins = totalMins % 60;
-      let str = '';
-      if (hrs > 0) str += `${hrs}h`;
-      if (mins > 0) str += `${hrs > 0 ? ' ' : ''}${mins}m`;
-      return str || '0m';
-    };
-
-    const showTime = shown.duration >= 0.5;
-    const showRoom = shown.duration >= 0.75;
-    const showTeacher = shown.duration >= 1.0 && !!cls.instructor;
-    const showDuration = shown.duration >= 1.25;
+  // What fits is decided by the block's drawn size, not its length in hours:
+  // at the fitted week an hour is ~54dp and a column ~57dp; zoomed, both grow.
+  const nameLine = nameSize * 1.22;
+  const metaLine = metaSize * 1.35;
+  const inner = height - pad * 2 - 3;
+  const wide = blockWidth >= 84;
+  const showTime = inner >= nameLine + metaLine;
+  const nameLines = inner >= nameLine * 2 + (showTime ? metaLine : 0) ? 2 : 1;
+  const showRoom = !!cls.displayRoom && inner >= nameLine * nameLines + metaLine * 2;
+  const showTeacher = wide && !!cls.instructor && inner >= nameLine * nameLines + metaLine * 3;
+  const showDuration = wide && inner >= nameLine * nameLines + metaLine * 4 + 4;
+  const end = shown.startHour + shown.duration;
+  // Nunito runs ~0.6em a character, which is what the fit estimates use.
+  const textRoom = blockWidth - 2 - pad * 2;
+  const [nameCode = '', ...nameParts] = String(cls.name || '').trim().split(/\s+/);
+  const nameRest = nameParts.join(' ');
+  // A name that will not fit on one line splits into code and section when the
+  // section is one token ("G5", "E3/D4/E3"), so it ends in an ellipsis instead
+  // of being clipped. Multi-word names still wrap at their spaces.
+  const splitName = !wide || (!!nameRest && !/\s/.test(nameRest) && String(cls.name).length * nameSize * 0.62 > textRoom);
+  // The longest time that fits the block: "7:30 AM – 10:30 AM", then
+  // "7:30–10:30", then just "7:30" — a truncated "7:30 AM – 10:…" says less
+  // than any of them, and the block's height already shows when it ends.
+  const timeLabel = [
+    `${formatClock(shown.startHour)} – ${formatClock(end)}`,
+    `${formatClockShort(shown.startHour)}–${formatClockShort(end)}`,
+  ].find((label) => label.length * metaSize * 0.6 <= textRoom) ?? formatClockShort(shown.startHour);
 
     return (
       <>
@@ -302,12 +267,12 @@ const ClassBlock = memo(({
             pointerEvents="none"
             style={{
               position: 'absolute',
-              top: (cls.startHour - START_HOUR) * hourHeight + (10 * z),
+              top: (cls.startHour - START_HOUR) * hourHeight + TOP_PAD,
               left: displayDayIndices.indexOf(cls.day) * dayWidth + ((cls.col || 0) * blockWidth),
               width: blockWidth,
               height: cls.duration * hourHeight,
-              marginLeft: 2 * z,
-              borderRadius: Math.max(6, 10 * z),
+              marginLeft: 2,
+              borderRadius: radius,
               borderWidth: 2, borderStyle: 'dashed',
               borderColor: color.solid,
               opacity: 0.5,
@@ -356,61 +321,93 @@ const ClassBlock = memo(({
             backgroundColor: color.solid,
             // The app's tactile lip, not a cast shadow. Selection swaps it for
             // a full ring so the state is obvious at any zoom.
-            borderWidth: isSelected || mode ? (isExportMode ? 3 : Math.max(2, 2 * z)) : 0,
+            borderWidth: isSelected || mode ? 2 : 0,
             borderColor: mode ? '#ffffff' : isSelected ? (isDark ? '#ffffff' : '#0f172a') : 'transparent',
-            borderBottomWidth: isSelected || mode ? (isExportMode ? 3 : Math.max(2, 2 * z)) : (isExportMode ? 4 : Math.max(2, 3 * z)),
+            borderBottomWidth: isSelected || mode ? 2 : 3,
             borderBottomColor: mode ? '#ffffff' : isSelected ? (isDark ? '#ffffff' : '#0f172a') : color.edge,
-            borderRadius: isExportMode ? 14 : Math.max(6, 10 * z),
-            marginLeft: 2 * z,
-            marginRight: isExportMode ? 2 : 0,
-            padding: isExportMode ? 12 : 8 * z,
+            borderRadius: radius,
+            marginLeft: 2,
+            paddingHorizontal: pad,
+            paddingVertical: pad,
             overflow: 'hidden',
           }}
         >
             {isSelected && !mode && (
-                <View style={{ position: 'absolute', right: 4 * z, top: 4 * z, width: 16 * z, height: 16 * z, borderRadius: 8 * z, backgroundColor: '#ffffff', alignItems: 'center', justifyContent: 'center', zIndex: 10 }}>
-                    <Ionicons name="checkmark" size={12 * z} color={color.solid} />
+                <View style={{ position: 'absolute', right: 3, top: 3, width: badge, height: badge, borderRadius: badge / 2, backgroundColor: '#ffffff', alignItems: 'center', justifyContent: 'center', zIndex: 10 }}>
+                    <Ionicons name="checkmark" size={badge - 4} color={color.solid} />
                 </View>
             )}
 
             {/* Grip, shown once the block is held or being moved. */}
             {mode && (
-                <View style={{ position: 'absolute', right: 4 * z, top: 4 * z, width: 16 * z, height: 16 * z, borderRadius: 8 * z, backgroundColor: '#ffffff', alignItems: 'center', justifyContent: 'center', zIndex: 10 }}>
-                    <Ionicons name="move" size={11 * z} color={color.solid} />
+                <View style={{ position: 'absolute', right: 3, top: 3, width: badge, height: badge, borderRadius: badge / 2, backgroundColor: '#ffffff', alignItems: 'center', justifyContent: 'center', zIndex: 10 }}>
+                    <Ionicons name="move" size={badge - 5} color={color.solid} />
                 </View>
             )}
 
-            <Text style={{ color: '#ffffff', fontSize: isExportMode ? 18 : Math.max(8, 13 * z), fontFamily: 'Nunito_800ExtraBold', lineHeight: isExportMode ? 22 : Math.max(10, 16 * z), marginBottom: isExportMode ? 4 : 2 * z }} numberOfLines={2} adjustsFontSizeToFit minimumFontScale={0.7}>
-              {cls.name}
-            </Text>
+            {!splitName ? (
+              <Text
+                allowFontScaling={false}
+                style={{ color: '#ffffff', fontSize: nameSize, fontFamily: 'Nunito_800ExtraBold', lineHeight: nameLine }}
+                numberOfLines={nameLines}
+              >
+                {cls.name}
+              </Text>
+            ) : (
+              // A narrow block puts the course code on a line of its own, shrunk
+              // only if it has to be, and the section under it, truncated.
+              // Shrinking the whole name to fit let a long section code
+              // ("G232312312313") take one block's type to half its neighbours';
+              // plain wrapping broke the code itself mid-word ("CSI / T227").
+              <>
+                <Text
+                  allowFontScaling={false}
+                  style={{ color: '#ffffff', fontSize: nameSize, fontFamily: 'Nunito_800ExtraBold', lineHeight: nameLine }}
+                  numberOfLines={1}
+                  adjustsFontSizeToFit
+                  minimumFontScale={0.75}
+                >
+                  {nameCode}
+                </Text>
+                {nameLines > 1 && !!nameRest && (
+                  <Text
+                    allowFontScaling={false}
+                    style={{ color: '#ffffff', fontSize: nameSize - 0.5, fontFamily: 'Nunito_800ExtraBold', lineHeight: nameLine }}
+                    numberOfLines={1}
+                  >
+                    {nameRest}
+                  </Text>
+                )}
+              </>
+            )}
 
             {showTime && (
-              <Text style={{ color: 'rgba(255,255,255,0.92)', fontSize: isExportMode ? 13 : Math.max(7, 9 * z), fontFamily: 'Nunito_700Bold', marginBottom: isExportMode ? 4 : 2 * z }} numberOfLines={1}>
-                 {formatH(shown.startHour)} - {formatH(shown.startHour + shown.duration)}
+              <Text allowFontScaling={false} style={{ color: 'rgba(255,255,255,0.92)', fontSize: metaSize, lineHeight: metaLine, fontFamily: 'Nunito_700Bold' }} numberOfLines={1}>
+                {timeLabel}
               </Text>
             )}
 
-            {showRoom && cls.displayRoom && (
-              <View style={{ flexDirection: 'row', alignItems: 'center', marginTop: isExportMode ? 2 : 1 * z, marginBottom: isExportMode ? 4 : 2 * z }}>
-                <Ionicons name="location" size={isExportMode ? 12 : 9 * z} color="rgba(255,255,255,0.8)" />
-                <Text style={{ color: 'rgba(255,255,255,0.85)', fontSize: isExportMode ? 12 : Math.max(7, 9 * z), fontFamily: 'Nunito_600SemiBold', marginLeft: 2 * z }} numberOfLines={1}>
+            {showRoom && (
+              <View style={{ flexDirection: 'row', alignItems: 'center', height: metaLine }}>
+                {wide && <Ionicons name="location" size={metaSize} color="rgba(255,255,255,0.8)" style={{ marginRight: 2 }} />}
+                <Text allowFontScaling={false} style={{ flexShrink: 1, color: 'rgba(255,255,255,0.85)', fontSize: metaSize, fontFamily: 'Nunito_600SemiBold' }} numberOfLines={1}>
                   {cls.displayRoom}
                 </Text>
               </View>
             )}
 
             {showTeacher && (
-              <View style={{ flexDirection: 'row', alignItems: 'center', marginTop: isExportMode ? 2 : 1 * z, marginBottom: isExportMode ? 4 : 2 * z }}>
-                <Ionicons name="person" size={isExportMode ? 12 : 9 * z} color="rgba(255,255,255,0.8)" />
-                <Text style={{ color: 'rgba(255,255,255,0.85)', fontSize: isExportMode ? 12 : Math.max(7, 9 * z), fontFamily: 'Nunito_400Regular', marginLeft: 2 * z }} numberOfLines={1}>
+              <View style={{ flexDirection: 'row', alignItems: 'center', height: metaLine }}>
+                <Ionicons name="person" size={metaSize} color="rgba(255,255,255,0.8)" style={{ marginRight: 2 }} />
+                <Text allowFontScaling={false} style={{ flexShrink: 1, color: 'rgba(255,255,255,0.85)', fontSize: metaSize, fontFamily: 'Nunito_400Regular' }} numberOfLines={1}>
                   {cls.instructor}
                 </Text>
               </View>
             )}
 
             {showDuration && (
-              <Text style={{ color: 'rgba(255,255,255,0.7)', fontSize: isExportMode ? 11 : Math.max(6, 8 * z), fontFamily: 'Nunito_600SemiBold', position: 'absolute', bottom: isExportMode ? 8 : 4 * z, left: isExportMode ? 12 : 8 * z }}>
-                {formatDuration(shown.duration)}
+              <Text allowFontScaling={false} style={{ color: 'rgba(255,255,255,0.7)', fontSize: metaSize - 1, fontFamily: 'Nunito_600SemiBold', position: 'absolute', bottom: pad - 1, left: pad }}>
+                {formatSpan(shown.duration * 60)}
               </Text>
             )}
       </TouchableOpacity>
@@ -421,14 +418,14 @@ const ClassBlock = memo(({
               {...resizePan.panHandlers}
               accessibilityLabel={`Resize ${cls.name}`}
               style={{
-                position: 'absolute', left: 2 * z, right: 0, bottom: 0,
-                height: Math.max(16, 20 * z),
+                position: 'absolute', left: 2, right: 0, bottom: 0,
+                height: 18,
                 alignItems: 'center', justifyContent: 'flex-end',
-                paddingBottom: 3 * z,
+                paddingBottom: 3,
               }}
             >
               <View style={{
-                width: Math.max(20, 26 * z), height: Math.max(3, 4 * z),
+                width: Math.min(26, blockWidth * 0.45), height: 4,
                 borderRadius: 2, backgroundColor: 'rgba(255,255,255,0.85)',
               }} />
             </View>
@@ -438,43 +435,79 @@ const ClassBlock = memo(({
     );
 });
 
-export default function TimetableGrid({ classes, isDark, isQuickEditMode = false, isExportMode = false, zoomScale = 1, fillHeight = false, revealToken = 0, onUpdateClass, onUpdateClasses, onDeleteClasses, onPressClass }: any) {
-  const minClassHour = classes?.length > 0 ? Math.min(...classes.map((c:any) => c.startHour)) : 7;
-  const maxClassHour = classes?.length > 0 ? Math.max(...classes.map((c:any) => c.startHour + c.duration)) : 20;
-  
-  const START_HOUR = isExportMode 
-      ? (classes?.length > 0 ? Math.max(0, Math.floor(minClassHour) - 1) : 7)
-      : Math.max(0, Math.min(7, Math.floor(minClassHour)));
-  const END_HOUR = isExportMode 
-      ? (classes?.length > 0 ? Math.min(24, Math.ceil(maxClassHour) + 1) : 20)
-      : Math.min(24, Math.max(20, Math.ceil(maxClassHour)));
+/**
+ * The editable week, as a page.
+ *
+ * It owns the page's one vertical scroll: `top` (the brand band) scrolls away,
+ * the pinned block — `pinned` (the view switch), the toolbar and the day names
+ * — sticks under the app bar, and the grid takes the rest of the screen. The
+ * grid used to be a fixed box under the band with a scroll of its own, so on a
+ * phone it was a letterbox of three or four hours that could never grow.
+ *
+ * Export no longer goes through here: the poster in `SchedulePoster` is its
+ * own static layout, which is why this has no export mode.
+ */
+function TimetableGrid({
+  classes, isDark, isQuickEditMode = false, onToggleQuickEdit, onExport,
+  top = null, pinned = null, gutter = 12, sheetLift = 0, bottomInset = 0,
+  revealToken = 0, now, onUpdateClass, onUpdateClasses, onDeleteClasses, onPressClass,
+}: any) {
+  const { start: START_HOUR, end: END_HOUR } = hourWindow(classes, 'grid');
   const HOURS_COUNT = END_HOUR - START_HOUR;
   const HOURS = Array.from({ length: HOURS_COUNT }, (_, i) => START_HOUR + i);
 
   const { width: SCREEN_WIDTH } = useWindowDimensions();
-  const styles = getThemeStyles(isDark, isExportMode);
   const headerScrollRef = useRef<ScrollView>(null);
-  const hasSundayClass = classes?.some((c: any) => c.day === 6);
-  const displayDayIndices = useMemo(
-    () => (isExportMode ? [6, 0, 1, 2, 3, 4, 5] : (hasSundayClass ? [6, 0, 1, 2, 3, 4, 5] : [0, 1, 2, 3, 4, 5])),
-    [isExportMode, hasSundayClass],
-  );
-  const DAY_WIDTH = getDayWidth(displayDayIndices.length, isExportMode, SCREEN_WIDTH) * (isExportMode ? 1 : zoomScale);
-  const hourHeight = getHourHeight(isExportMode) * (isExportMode ? 1 : zoomScale);
-  const timeColWidth = getTimeColWidth(isExportMode) * (isExportMode ? 1 : zoomScale);
+  const hScrollRef = useRef<ScrollView>(null);
+  const vScrollRef = useRef<ScrollView>(null);
+  // Monday first; weekend days only when something is on them. Edit mode keeps
+  // Saturday so a block can be dragged there. It used to put Sunday first.
+  const columnsKey = useMemo(() => weekColumns(classes, { keepSaturday: isQuickEditMode }).join(','), [classes, isQuickEditMode]);
+  const displayDayIndices = useMemo(() => columnsKey.split(',').map(Number), [columnsKey]);
+  const dayCount = displayDayIndices.length;
+
+  // The card's inner width, from the page's measured width.
+  const [pageWidth, setPageWidth] = useState(0);
+  const cardWidth = (pageWidth || SCREEN_WIDTH) - gutter * 2 - 2;
+
+  // ── Zoom: days on screen ─────────────────────────────────────────────────
+  // Starts unset and takes its default from the first measured width, so a
+  // tablet opens on the whole week and a phone on three days.
+  const [days, setDays] = useState<number | null>(null);
+  const daysShown = clampDaysShown(days ?? defaultDaysShown(cardWidth, dayCount), dayCount);
+  const m = gridMetrics(cardWidth, dayCount, daysShown);
+  const DAY_WIDTH = m.dayWidth;
+  const hourHeight = m.hourHeight;
+  const timeColWidth = m.timeColWidth;
 
   const [selectedClassIds, setSelectedClassIds] = useState<Set<string>>(new Set());
   const t = getTheme(isDark);
+  const tints = getTints(isDark);
+  const gridLine = isDark ? 'rgba(255,255,255,0.06)' : '#eceef6';
 
-  // Direct manipulation state. `draggingId` exists to switch the two ScrollViews
-  // off for the duration of a drag — without that the grid scrolls under the
-  // block being moved and the gesture fights itself.
+  // Today's column and the current time, drawn as a line across that column.
+  const clock = now instanceof Date ? now : new Date();
+  const todayCol = displayDayIndices.indexOf(appDayIndex(clock));
+  const nowHour = clock.getHours() + clock.getMinutes() / 60;
+  const showNowLine = todayCol >= 0 && nowHour >= START_HOUR && nowHour <= END_HOUR;
+
+  // Direct manipulation state. `draggingId` switches both ScrollViews off for
+  // the duration of a drag — without that the page scrolls under the block
+  // being moved and the gesture fights itself.
   const [draggingId, setDraggingId] = useState<string | null>(null);
   const [dragPreview, setDragPreview] = useState<any>(null);
   const [lastEdit, setLastEdit] = useState<null | { label: string; entries: { id: string; before: any }[] }>(null);
   // The gesture hint is a teaching aid, not a permanent control — it can be
   // dismissed, and it never competes with a live drag.
   const [hintDismissed, setHintDismissed] = useState(false);
+  /**
+   * Whether the pinned block is stuck under the app bar. Its rounded top is
+   * the sheet pulled over the band; once stuck, those corners would show the
+   * timetable scrolling behind them, so it squares off. Only changes when the
+   * scroll crosses the line, not on every scroll event.
+   */
+  const [stuck, setStuck] = useState(false);
+  const stuckRef = useRef(false);
 
   useEffect(() => {
     if (!isQuickEditMode) {
@@ -487,15 +520,15 @@ export default function TimetableGrid({ classes, isDark, isQuickEditMode = false
   }, [isQuickEditMode]);
 
   /**
-   * Edge auto-scroll.
+   * The page's vertical scroll, and edge auto-scroll while dragging.
    *
-   * Manual scrolling is off while a block is in the air (otherwise the grid
-   * slides under the finger), so dragging toward the top or bottom of the
-   * viewport scrolls the grid instead. Each tick re-runs the block's own
-   * resolver through `tick`, and `delta()` tells it how far the content moved
-   * so the block stays under the finger rather than riding the content away.
+   * Manual scrolling is off while a block is in the air, so dragging toward
+   * the top or bottom of the visible grid scrolls the page instead. Each tick
+   * re-runs the block's own resolver through `tick`, and `delta()` tells it how
+   * far the content moved so the block stays under the finger. The top edge
+   * zone starts below the pinned block and the bottom one above the tab bar,
+   * since those cover the grid.
    */
-  const vScrollRef = useRef<ScrollView>(null);
   const dragScroll = useRef({
     y: 0,
     startY: 0,
@@ -503,10 +536,18 @@ export default function TimetableGrid({ classes, isDark, isQuickEditMode = false
     contentHeight: 0,
     viewportTop: 0,
     viewportHeight: 0,
+    /** Where the grid body starts in the page's content, and the pinned block's height. */
+    bodyTop: 0,
+    pinnedHeight: 0,
+    bottomInset: 0,
     timer: null as any,
     tick: null as null | (() => void),
+    /** Top of the visible grid body, in the page's viewport. */
+    visibleTop() {
+      return Math.max(this.bodyTop - this.y, this.pinnedHeight);
+    },
     measure() {
-      // Re-read on every pick-up: the grid shifts when the chrome above it
+      // Re-read on every pick-up: the page shifts when the chrome above it
       // changes, and a stale origin makes the edge zones fire in the wrong place.
       (vScrollRef.current as any)?.measureInWindow?.((_x: number, y: number, _w: number, h: number) => {
         if (Number.isFinite(y)) this.viewportTop = y;
@@ -522,12 +563,13 @@ export default function TimetableGrid({ classes, isDark, isQuickEditMode = false
       return this.y - this.startY;
     },
     track(moveY: number) {
-      const EDGE = 76;
-      const bottom = this.viewportTop + this.viewportHeight;
+      const EDGE = 64;
+      const top = this.viewportTop + this.visibleTop();
+      const bottom = this.viewportTop + this.viewportHeight - this.bottomInset;
       let dir = 0;
       if (this.viewportHeight > 0) {
         if (moveY > bottom - EDGE) dir = 1;
-        else if (moveY < this.viewportTop + EDGE) dir = -1;
+        else if (moveY < top + EDGE) dir = -1;
       }
       if (dir === 0) {
         this.stop();
@@ -553,22 +595,170 @@ export default function TimetableGrid({ classes, isDark, isQuickEditMode = false
       this.tick = null;
     },
   }).current;
+  dragScroll.bottomInset = bottomInset;
 
   useEffect(() => () => dragScroll.end(), []);
 
-  // Quick Edit's panel floats over the grid, so the scrollable content grows by
-  // its height while the mode is on — otherwise the last hour of the day sits
-  // permanently underneath it with no way to scroll it clear.
-  const QUICK_EDIT_PANEL_SPACE = 124;
+  // ── Zoom anchoring ───────────────────────────────────────────────────────
+  // A zoom keeps the point under the fingers — or the middle of the visible
+  // grid, for the buttons — where it was, instead of scaling from a corner.
+  const scrollX = useRef(0);
+  /** The day columns' horizontal viewport, in window coordinates. */
+  const viewport = useRef({ x: 0, w: 0 });
+  const anchor = useRef<null | { fx: number; fy: number }>(null);
+  const shown = useRef({ days: daysShown, dayWidth: DAY_WIDTH, hourHeight });
 
-  const formatClock = (h: number) => {
-    const totalMins = Math.round(h * 60);
-    const hrs = Math.floor(totalMins / 60);
-    const mins = totalMins % 60;
-    const ampm = hrs >= 12 && hrs < 24 ? 'PM' : 'AM';
-    const displayH = hrs > 12 ? hrs - 12 : (hrs === 0 ? 12 : hrs);
-    return `${displayH}:${mins.toString().padStart(2, '0')} ${ampm}`;
-  };
+  useLayoutEffect(() => {
+    const prev = shown.current;
+    shown.current = { days: daysShown, dayWidth: DAY_WIDTH, hourHeight };
+    if (Math.abs(prev.days - daysShown) < 1e-6) return;
+    const visTop = dragScroll.visibleTop();
+    const visBottom = dragScroll.viewportHeight - dragScroll.bottomInset;
+    const f = anchor.current || { fx: viewport.current.w / 2, fy: (visTop + Math.max(visTop, visBottom)) / 2 };
+    anchor.current = null;
+    const x = Math.max(0, (scrollX.current + f.fx) * (DAY_WIDTH / prev.dayWidth) - f.fx);
+    // Vertical: the same point of the timetable stays under the focus. A focus
+    // above the grid (on the band) leaves the page where it is.
+    const intoGrid = dragScroll.y + f.fy - dragScroll.bodyTop - TOP_PAD;
+    const y = intoGrid > 0
+      ? Math.max(0, dragScroll.bodyTop + TOP_PAD + intoGrid * (hourHeight / prev.hourHeight) - f.fy)
+      : dragScroll.y;
+    scrollX.current = x;
+    dragScroll.y = y;
+    // A frame later, once the resized content is mounted, or the offset is
+    // clamped to the old content size.
+    requestAnimationFrame(() => {
+      hScrollRef.current?.scrollTo({ x, animated: false });
+      headerScrollRef.current?.scrollTo({ x, animated: false });
+      vScrollRef.current?.scrollTo({ y, animated: false });
+    });
+  }, [daysShown, DAY_WIDTH, hourHeight]);
+
+  // When the week does not fit, it opens on today's column rather than Monday.
+  const openedAt = useRef(false);
+  useEffect(() => {
+    if (openedAt.current || !pageWidth) return;
+    openedAt.current = true;
+    const col = displayDayIndices.indexOf(appDayIndex(new Date()));
+    const scrolls = timeColWidth + dayCount * DAY_WIDTH > cardWidth + 1;
+    if (!scrolls || col <= 0) return;
+    const x = Math.max(0, col * DAY_WIDTH - DAY_WIDTH * 0.25);
+    scrollX.current = x;
+    requestAnimationFrame(() => {
+      hScrollRef.current?.scrollTo({ x, animated: false });
+      headerScrollRef.current?.scrollTo({ x, animated: false });
+    });
+  }, [pageWidth]);
+
+  const daysRef = useRef(daysShown);
+  daysRef.current = daysShown;
+  const dayCountRef = useRef(dayCount);
+  dayCountRef.current = dayCount;
+
+  /**
+   * The buttons glide to their step over ~200ms instead of jumping, one
+   * re-layout per frame, each anchored on the middle of the visible grid —
+   * a jump made it hard to tell where the view had gone.
+   */
+  const glide = useRef<any>(0);
+  const zoomTo = useCallback((target: number) => {
+    if (glide.current) cancelAnimationFrame(glide.current);
+    const from = daysRef.current;
+    const to = clampDaysShown(target, dayCountRef.current);
+    if (Math.abs(to - from) < 1e-3) return;
+    const startedAt = Date.now();
+    const DURATION = 200;
+    const step = () => {
+      const p = Math.min(1, (Date.now() - startedAt) / DURATION);
+      const eased = 1 - Math.pow(1 - p, 3);
+      setDays(from + (to - from) * eased);
+      glide.current = p < 1 ? requestAnimationFrame(step) : 0;
+    };
+    glide.current = requestAnimationFrame(step);
+  }, []);
+  useEffect(() => () => { if (glide.current) cancelAnimationFrame(glide.current); }, []);
+
+  /**
+   * Pinch to zoom, on RN's responder system — there is no gesture library in
+   * the project. The grid body claims a touch only once a second finger is
+   * down, so one finger still scrolls and a held block still drags. Claiming
+   * it makes the body the JS responder, which takes the touch stream away from
+   * the horizontal ScrollView inside it and keeps the page from scrolling.
+   * Spreading the fingers shows fewer, wider days.
+   */
+  const draggingRef = useRef(false);
+  const pinch = useRef({ active: false, dist: 0, from: 3, fx: 0, fy: 0, next: 3, frame: 0 as any });
+
+  const pinchHandlers = useMemo(() => {
+    const spread = (tt: any[]) => Math.hypot(tt[0].pageX - tt[1].pageX, tt[0].pageY - tt[1].pageY);
+    const wants = (e: any) => !draggingRef.current && e.nativeEvent.touches.length >= 2;
+    const begin = (tt: any[]) => {
+      const p = pinch.current;
+      if (glide.current) {
+        cancelAnimationFrame(glide.current);
+        glide.current = 0;
+      }
+      p.active = true;
+      p.dist = Math.max(1, spread(tt));
+      p.from = daysRef.current;
+      p.next = p.from;
+      // The focal point: across the day columns, and down the page's viewport.
+      p.fx = (tt[0].pageX + tt[1].pageX) / 2 - viewport.current.x;
+      p.fy = (tt[0].pageY + tt[1].pageY) / 2 - dragScroll.viewportTop;
+    };
+    const end = () => {
+      const p = pinch.current;
+      if (!p.active) return;
+      p.active = false;
+      if (p.frame) cancelAnimationFrame(p.frame);
+      p.frame = 0;
+      // Only a zoom that changes the layout consumes an anchor; a stale one
+      // would pull the next button zoom toward where this pinch was.
+      if (Math.abs(p.next - daysRef.current) > 1e-6) {
+        anchor.current = { fx: p.fx, fy: p.fy };
+        setDays(p.next);
+      }
+    };
+    return {
+      onStartShouldSetResponderCapture: wants,
+      onMoveShouldSetResponderCapture: wants,
+      onResponderGrant: (e: any) => {
+        dragScroll.measure();
+        if (e.nativeEvent.touches.length >= 2) begin(e.nativeEvent.touches);
+      },
+      onResponderMove: (e: any) => {
+        const tt = e.nativeEvent.touches;
+        if (tt.length < 2) return;
+        const p = pinch.current;
+        if (!p.active) begin(tt);
+        p.next = clampDaysShown(p.from / (spread(tt) / p.dist), dayCountRef.current);
+        // One re-layout per frame, however fast the touch events come.
+        if (!p.frame) {
+          p.frame = requestAnimationFrame(() => {
+            p.frame = 0;
+            if (!p.active || Math.abs(p.next - daysRef.current) < 0.02) return;
+            anchor.current = { fx: p.fx, fy: p.fy };
+            setDays(p.next);
+          });
+        }
+      },
+      onResponderRelease: end,
+      onResponderTerminate: end,
+      onResponderTerminationRequest: () => false,
+    };
+  }, []);
+
+  const measureColumns = useCallback(() => {
+    (hScrollRef.current as any)?.measureInWindow?.((x: number, _y: number, w: number) => {
+      if (Number.isFinite(x)) viewport.current.x = x;
+      if (Number.isFinite(w) && w > 0) viewport.current.w = w;
+    });
+  }, []);
+
+  // Quick Edit's panel floats over the bottom of the page, so the content
+  // grows by its height while the mode is on — otherwise the last hour of the
+  // day would sit permanently underneath it.
+  const QUICK_EDIT_PANEL_SPACE = 124;
 
   // The callbacks below must not be rebuilt per render, so what they need lives
   // in refs instead of their closure.
@@ -580,6 +770,7 @@ export default function TimetableGrid({ classes, isDark, isQuickEditMode = false
   // ClassBlock is memoised on stable props — an inline arrow here would undo
   // the whole optimisation (see APP_CONTEXT, Schedule Performance).
   const handleDragStateChange = useCallback((clsId: string, dragging: boolean) => {
+    draggingRef.current = dragging;
     setDraggingId(dragging ? clsId : null);
     if (!dragging) setDragPreview(null);
   }, []);
@@ -670,21 +861,15 @@ export default function TimetableGrid({ classes, isDark, isQuickEditMode = false
     });
   };
 
-  const formatTime = (h: number) => {
-    const ampm = h >= 12 && h < 24 ? 'PM' : 'AM';
-    const displayH = h > 12 ? h - 12 : (h === 0 ? 12 : h);
-    return `${displayH} ${ampm}`;
-  };
-
   // The overlap layout used to run on every render and rebuild every class
   // object, so the memo on ClassBlock could never hit. It now recomputes only
   // when the classes actually change, and carries each block's resolved room
   // so ClassBlock no longer depends on the whole array.
   const processedClasses = useMemo(() => {
-  const processed = classes?.map((c: any) => ({ ...c, col: 0, maxCol: 1, displayRoom: getRoomForClass(c, classes) })) || [];
+  const processed = classes?.map((c: any) => ({ ...c, col: 0, maxCol: 1, displayRoom: roomForBlock(c, classes) })) || [];
   displayDayIndices.forEach(dayIdx => {
     const dayClasses = processed.filter((c: any) => c.day === dayIdx).sort((a: any, b: any) => a.startHour - b.startHour);
-    
+
     // Group overlapping classes into contiguous blocks
     const groups: any[][] = [];
     let currentGroup: any[] = [];
@@ -746,153 +931,213 @@ export default function TimetableGrid({ classes, isDark, isQuickEditMode = false
   return processed;
   }, [classes, displayDayIndices]);
 
+  const canZoomIn = daysShown > 1 + 0.05;
+  const canZoomOut = daysShown < dayCount - 0.05;
+  const zoomTitle = zoomLabel(daysShown, dayCount);
+  // The label toggles between the whole week and the comfortable default.
+  const labelTarget = canZoomOut ? dayCount : Math.min(GRID_DEFAULT_DAYS, dayCount);
+  const toolButton = {
+    height: 36, borderRadius: Radius.full, flexDirection: 'row' as const, alignItems: 'center' as const,
+    backgroundColor: t.surface, borderWidth: 1, borderColor: t.cardBorder,
+  };
+
   return (
-    <View style={{ ...(isExportMode ? {} : (fillHeight ? { flex: 1 } : { height: 600 })), backgroundColor: styles.gridBg, borderRadius: styles.borderRadius, overflow: 'hidden', borderWidth: styles.outerBorderWidth, borderColor: styles.outerBorderColor }}>
-      <View style={{ flexDirection: 'row', backgroundColor: styles.headerBg }}>
-        <View style={{ width: timeColWidth, borderRightWidth: isExportMode ? 2 : 1, borderColor: styles.gridLine }} />
-        {isExportMode ? (
-          <View style={{ flexDirection: 'row' }}>
-            {displayDayIndices.map((dayIdx, idx) => (
-              <View key={idx} style={{ width: DAY_WIDTH, alignItems: 'center', borderRightWidth: 2, borderColor: styles.gridLine }}>
-                <Text style={{ fontSize: 18, fontWeight: '800', color: styles.textColor, paddingVertical: 18, letterSpacing: 0.5 }}>{FULL_DAYS[dayIdx]}</Text>
-              </View>
-            ))}
+    <View
+      style={{ flex: 1 }}
+      onLayout={(e) => {
+        const w = Math.round(e.nativeEvent.layout.width);
+        if (w > 0 && w !== pageWidth) setPageWidth(w);
+      }}
+    >
+      <ScrollView
+        ref={vScrollRef}
+        style={{ flex: 1 }}
+        stickyHeaderIndices={[1]}
+        scrollEnabled={!draggingId}
+        showsVerticalScrollIndicator={false}
+        scrollEventThrottle={16}
+        onScroll={(e) => {
+          const y = e.nativeEvent.contentOffset.y;
+          dragScroll.y = y;
+          const isStuck = dragScroll.bodyTop > 0 && y >= dragScroll.bodyTop - dragScroll.pinnedHeight - 1;
+          if (isStuck !== stuckRef.current) {
+            stuckRef.current = isStuck;
+            setStuck(isStuck);
+          }
+        }}
+        onLayout={(e) => {
+          dragScroll.viewportHeight = e.nativeEvent.layout.height;
+          dragScroll.maxY = Math.max(0, dragScroll.contentHeight - dragScroll.viewportHeight);
+          dragScroll.measure();
+        }}
+        onContentSizeChange={(_w, h) => {
+          dragScroll.contentHeight = h;
+          dragScroll.maxY = Math.max(0, h - dragScroll.viewportHeight);
+        }}
+        contentContainerStyle={{ paddingBottom: bottomInset + 16 + (isQuickEditMode ? QUICK_EDIT_PANEL_SPACE : 0) }}
+      >
+        <View>{top}</View>
+
+        {/* Pinned under the app bar: the switch, the toolbar and the day names. */}
+        <View
+          onLayout={(e) => { dragScroll.pinnedHeight = e.nativeEvent.layout.height; }}
+          style={{
+            marginTop: -sheetLift, paddingTop: 12,
+            backgroundColor: t.background,
+            borderTopLeftRadius: sheetLift && !stuck ? Radius['4xl'] : 0, borderTopRightRadius: sheetLift && !stuck ? Radius['4xl'] : 0,
+          }}
+        >
+          {pinned ? <View style={{ paddingHorizontal: gutter }}>{pinned}</View> : null}
+
+          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: gutter, paddingTop: 10, paddingBottom: 8 }}>
+            <TouchableOpacity
+              onPress={onToggleQuickEdit}
+              accessibilityRole="button"
+              accessibilityState={{ selected: isQuickEditMode }}
+              accessibilityLabel={isQuickEditMode ? 'Finish editing' : 'Edit the timetable by dragging blocks'}
+              style={{
+                ...toolButton, paddingHorizontal: 14, gap: 6,
+                backgroundColor: isQuickEditMode ? t.primary : t.surface,
+                borderColor: isQuickEditMode ? t.primary : t.cardBorder,
+              }}
+            >
+              <Ionicons name={isQuickEditMode ? 'checkmark' : 'move-outline'} size={15} color={isQuickEditMode ? '#ffffff' : t.textSecondary} />
+              <Text style={{ fontFamily: 'Nunito_800ExtraBold', fontSize: 12.5, color: isQuickEditMode ? '#ffffff' : t.text }}>{isQuickEditMode ? 'Done' : 'Edit'}</Text>
+            </TouchableOpacity>
+
+            {/* Zoom, as days on screen. − shows more days, + fewer and wider;
+                the label jumps between the whole week and three days. */}
+            <View style={{ ...toolButton, paddingHorizontal: 2 }}>
+              <TouchableOpacity
+                onPress={() => zoomTo(stepDaysShown(daysShown, dayCount, 'out'))}
+                disabled={!canZoomOut}
+                accessibilityRole="button"
+                accessibilityLabel="Show more days"
+                style={{ width: 32, height: 32, alignItems: 'center', justifyContent: 'center', opacity: canZoomOut ? 1 : 0.35 }}
+              >
+                <Ionicons name="remove" size={16} color={t.textSecondary} />
+              </TouchableOpacity>
+              <TouchableOpacity
+                onPress={() => zoomTo(labelTarget)}
+                accessibilityRole="button"
+                accessibilityLabel={`Showing ${zoomTitle === 'Week' ? 'the whole week' : zoomTitle}. ${canZoomOut ? 'Show the whole week' : 'Show three days'}`}
+                style={{ minWidth: 62, height: 32, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 4 }}
+              >
+                <Ionicons name={canZoomOut ? 'calendar-outline' : 'grid-outline'} size={12} color={t.primary} />
+                <Text style={{ fontFamily: 'Nunito_800ExtraBold', fontSize: 12, color: t.primary }}>{zoomTitle}</Text>
+              </TouchableOpacity>
+              <TouchableOpacity
+                onPress={() => zoomTo(stepDaysShown(daysShown, dayCount, 'in'))}
+                disabled={!canZoomIn}
+                accessibilityRole="button"
+                accessibilityLabel="Show fewer, wider days"
+                style={{ width: 32, height: 32, alignItems: 'center', justifyContent: 'center', opacity: canZoomIn ? 1 : 0.35 }}
+              >
+                <Ionicons name="add" size={16} color={t.textSecondary} />
+              </TouchableOpacity>
+            </View>
+
+            <View style={{ flex: 1 }} />
+            {onExport && (
+              <TouchableOpacity onPress={onExport} accessibilityRole="button" accessibilityLabel="Save the timetable as a picture" style={{ ...toolButton, width: 36, justifyContent: 'center' }}>
+                <Ionicons name="image-outline" size={17} color={t.textSecondary} />
+              </TouchableOpacity>
+            )}
           </View>
-        ) : (
-          <ScrollView ref={headerScrollRef} horizontal showsHorizontalScrollIndicator={false} bounces={false} scrollEnabled={false}>
-            <View style={{ flexDirection: 'row', width: displayDayIndices.length * DAY_WIDTH }}>
-              {displayDayIndices.map((dayIdx, idx) => (
-                <View key={idx} style={{ width: DAY_WIDTH, alignItems: 'center', borderRightWidth: 1, borderColor: isDark ? '#1e293b' : '#e2e8f0' }}>
-                  <Text style={{ fontSize: Math.max(9, 12 * zoomScale), fontWeight: 'bold', color: isDark ? '#94a3b8' : '#64748b', paddingVertical: 8 * zoomScale }}>{DAYS[dayIdx]}</Text>
-                </View>
-              ))}
-            </View>
-          </ScrollView>
-        )}
-      </View>
 
-      {/* Grid */}
-      {isExportMode ? (
-        <View style={{ flex: 1 }}>
-          <View style={{ flexDirection: 'row' }}>
-            {/* Time Column */}
-            <View style={{ width: timeColWidth, borderRightWidth: 2, borderColor: isDark ? '#334155' : '#e2e8f0', paddingTop: 10 }}>
-              {HOURS.map((h, i) => (
-                <View key={i} style={{ height: hourHeight, justifyContent: 'flex-start', alignItems: 'center' }}>
-                  <Text style={{ fontSize: 15, fontWeight: '800', color: isDark ? '#64748b' : '#94a3b8', marginTop: i === 0 ? 0 : -9, backgroundColor: isDark ? '#1e293b' : '#ffffff', paddingHorizontal: 6 }}>
-                    {formatTime(h)}
-                  </Text>
+          {/* Day header: the card's top edge, locked to the body's horizontal scroll. */}
+          <View style={{ paddingHorizontal: gutter }}>
+            <View style={{
+              flexDirection: 'row', overflow: 'hidden',
+              backgroundColor: t.surface,
+              borderTopLeftRadius: 20, borderTopRightRadius: 20,
+              borderWidth: 1, borderColor: t.cardBorder,
+            }}>
+              <View style={{ width: timeColWidth }} />
+              <ScrollView ref={headerScrollRef} horizontal showsHorizontalScrollIndicator={false} bounces={false} scrollEnabled={false}>
+                <View style={{ flexDirection: 'row', width: dayCount * DAY_WIDTH }}>
+                  {displayDayIndices.map((dayIdx, idx) => {
+                    const isToday = idx === todayCol;
+                    return (
+                      <View key={dayIdx} style={{ width: DAY_WIDTH, alignItems: 'center', paddingVertical: 7 }}>
+                        <View style={{
+                          paddingHorizontal: DAY_WIDTH >= 52 ? 9 : 6, paddingVertical: 3, borderRadius: 999,
+                          backgroundColor: isToday ? t.primary : 'transparent',
+                        }}>
+                          <Text allowFontScaling={false} style={{ fontSize: DAY_WIDTH >= 52 ? 12 : 11, fontFamily: 'Nunito_800ExtraBold', color: isToday ? '#ffffff' : t.textSecondary }}>
+                            {DAY_WIDTH >= 150 ? FULL_DAYS[dayIdx] : DAYS[dayIdx]}
+                          </Text>
+                        </View>
+                      </View>
+                    );
+                  })}
                 </View>
-              ))}
-            </View>
-
-            {/* Grid Area */}
-            <View>
-              <View style={{ width: displayDayIndices.length * DAY_WIDTH, height: HOURS_COUNT * hourHeight, paddingTop: 10 }}>
-                {/* Weekend shading */}
-                {isExportMode && displayDayIndices.map((dayIdx, i) => (
-                  (dayIdx === 5 || dayIdx === 6) ? (
-                    <View key={`wk-${i}`} style={{ position: 'absolute', left: i * DAY_WIDTH, top: 0, width: DAY_WIDTH, height: '100%', backgroundColor: isDark ? 'rgba(99,102,241,0.04)' : 'rgba(99,102,241,0.03)' }} />
-                  ) : null
-                ))}
-                {/* Grid Lines */}
-                {HOURS.map((_, i) => (
-                  <View key={i} style={{ position: 'absolute', top: i * hourHeight + 10, width: '100%', height: 2, backgroundColor: isDark ? '#1e293b' : '#f1f5f9' }} />
-                ))}
-                <View style={{ position: 'absolute', top: 0, left: 0, width: '100%', height: '100%', flexDirection: 'row', pointerEvents: 'none' }}>
-                  {displayDayIndices.map((_, i) => (
-                    <View key={i} style={{ width: DAY_WIDTH, borderRightWidth: 2, borderColor: isDark ? '#1e293b' : '#f1f5f9' }} />
-                  ))}
-                </View>
-
-                {/* Classes */}
-                {processedClasses.map((cls: any) => (
-                  <ClassBlock 
-                    key={cls.id} 
-                    cls={cls} 
-                    isDark={isDark}
-                    isQuickEditMode={isQuickEditMode}
-                    isSelected={selectedClassIds.has(cls.id)}
-                    onToggleSelect={handleToggleSelect}
-                    onPressClass={onPressClass}
-                    START_HOUR={START_HOUR}
-                    END_HOUR={END_HOUR}
-                    displayDayIndices={displayDayIndices}
-                    dayWidth={DAY_WIDTH}
-                    isExportMode={true}
-                  />
-                ))}
-              </View>
+              </ScrollView>
             </View>
           </View>
         </View>
-      ) : (
-    <ScrollView
-      ref={vScrollRef}
-      style={{ flex: 1 }}
-      nestedScrollEnabled={true}
-      scrollEnabled={!draggingId}
-      scrollEventThrottle={16}
-      onScroll={(e) => { dragScroll.y = e.nativeEvent.contentOffset.y; }}
-      onLayout={(e) => {
-        dragScroll.viewportHeight = e.nativeEvent.layout.height;
-        dragScroll.maxY = Math.max(0, dragScroll.contentHeight - dragScroll.viewportHeight);
-        // Where the grid sits on screen, so a finger position (which PanResponder
-        // reports in window coordinates) can be compared against its edges.
-        (vScrollRef.current as any)?.measureInWindow?.((_x: number, y: number) => {
-          if (Number.isFinite(y)) dragScroll.viewportTop = y;
-        });
-      }}
-      onContentSizeChange={(_w, h) => {
-        dragScroll.contentHeight = h;
-        dragScroll.maxY = Math.max(0, h - dragScroll.viewportHeight);
-      }}
-    >
+
+        {/* The timetable itself — the rest of the card. */}
+        <View
+          onLayout={(e) => { dragScroll.bodyTop = e.nativeEvent.layout.y; }}
+          style={{
+            marginHorizontal: gutter, overflow: 'hidden',
+            backgroundColor: t.surface,
+            borderWidth: 1, borderTopWidth: 0, borderColor: t.cardBorder,
+            borderBottomWidth: 2, borderBottomColor: t.lip,
+            borderBottomLeftRadius: 20, borderBottomRightRadius: 20,
+          }}
+          {...pinchHandlers}
+        >
           <View style={{ flexDirection: 'row' }}>
             {/* Time Column */}
-            <View style={{ width: timeColWidth, borderRightWidth: 1, borderColor: isDark ? '#334155' : '#e2e8f0', paddingTop: 10 * zoomScale }}>
+            <View style={{ width: timeColWidth, paddingTop: TOP_PAD }}>
               {HOURS.map((h, i) => (
                 <View key={i} style={{ height: hourHeight, justifyContent: 'flex-start', alignItems: 'center' }}>
-                  <Text style={{ fontSize: Math.max(7, 10 * zoomScale), fontWeight: '700', color: isDark ? '#64748b' : '#94a3b8', marginTop: i === 0 ? 0 : -6 * zoomScale, backgroundColor: styles.gridBg, paddingHorizontal: 3 * zoomScale }}>
-                    {formatTime(h)}
+                  <Text allowFontScaling={false} style={{ fontSize: 10, fontFamily: 'Nunito_700Bold', color: t.textTertiary, marginTop: i === 0 ? 0 : -6, backgroundColor: t.surface, paddingHorizontal: 2 }}>
+                    {formatHourLabel(h)}
                   </Text>
                 </View>
               ))}
             </View>
 
-            <ScrollView 
-              horizontal 
-              showsHorizontalScrollIndicator={false} 
+            <ScrollView
+              ref={hScrollRef}
+              horizontal
+              showsHorizontalScrollIndicator={false}
               bounces={false}
-              nestedScrollEnabled={true}
               scrollEnabled={!draggingId}
+              onLayout={measureColumns}
               onScroll={(e) => {
-                if (headerScrollRef.current) {
-                  headerScrollRef.current.scrollTo({ x: e.nativeEvent.contentOffset.x, animated: false });
-                }
+                scrollX.current = e.nativeEvent.contentOffset.x;
+                headerScrollRef.current?.scrollTo({ x: e.nativeEvent.contentOffset.x, animated: false });
               }}
               scrollEventThrottle={16}
             >
               <View style={{
-                width: displayDayIndices.length * DAY_WIDTH,
-                height: HOURS_COUNT * hourHeight + (isQuickEditMode ? QUICK_EDIT_PANEL_SPACE : 0),
-                paddingTop: 10 * zoomScale,
+                width: dayCount * DAY_WIDTH,
+                height: HOURS_COUNT * hourHeight + 12,
+                paddingTop: TOP_PAD,
               }}>
+                {/* Today's column, faintly lifted */}
+                {todayCol >= 0 && (
+                  <View pointerEvents="none" style={{ position: 'absolute', left: todayCol * DAY_WIDTH, top: 0, bottom: 0, width: DAY_WIDTH, backgroundColor: tints.schedule.fill, opacity: 0.55 }} />
+                )}
                 {/* Grid Lines */}
                 {HOURS.map((_, i) => (
-                  <View key={i} style={{ position: 'absolute', top: i * hourHeight + (10 * zoomScale), width: '100%', height: 1, backgroundColor: styles.gridLine }} />
+                  <View key={i} style={{ position: 'absolute', top: i * hourHeight + TOP_PAD, width: '100%', height: 1, backgroundColor: gridLine }} />
                 ))}
                 <View style={{ position: 'absolute', top: 0, left: 0, width: '100%', height: '100%', flexDirection: 'row', pointerEvents: 'none' }}>
                   {displayDayIndices.map((_, i) => (
-                    <View key={i} style={{ width: DAY_WIDTH, borderRightWidth: 1, borderColor: isDark ? '#1e293b' : '#e2e8f0' }} />
+                    <View key={i} style={{ width: DAY_WIDTH, borderRightWidth: i === dayCount - 1 ? 0 : 1, borderColor: gridLine }} />
                   ))}
                 </View>
 
                 {/* Classes */}
                 {processedClasses.map((cls: any) => (
-                  <ClassBlock 
+                  <ClassBlock
                     key={cls.id}
-                    cls={cls} 
+                    cls={cls}
                     isDark={isDark}
                     isQuickEditMode={isQuickEditMode}
                     isSelected={selectedClassIds.has(cls.id)}
@@ -902,7 +1147,10 @@ export default function TimetableGrid({ classes, isDark, isQuickEditMode = false
                     END_HOUR={END_HOUR}
                     displayDayIndices={displayDayIndices}
                     dayWidth={DAY_WIDTH}
-                    zoomScale={zoomScale}
+                    hourHeight={hourHeight}
+                    spacing={m.spacing}
+                    nameSize={m.nameSize}
+                    metaSize={m.metaSize}
                     appearIndex={cls.appearIndex}
                     appearToken={revealToken}
                     onDragStateChange={handleDragStateChange}
@@ -911,18 +1159,34 @@ export default function TimetableGrid({ classes, isDark, isQuickEditMode = false
                     dragScroll={dragScroll}
                   />
                 ))}
+
+                {/* Now, across today's column */}
+                {showNowLine && (
+                  <View
+                    pointerEvents="none"
+                    style={{
+                      position: 'absolute', zIndex: 500,
+                      left: todayCol * DAY_WIDTH, width: DAY_WIDTH,
+                      top: (nowHour - START_HOUR) * hourHeight + TOP_PAD - 1,
+                      height: 2, backgroundColor: tints.danger.solid,
+                    }}
+                  >
+                    <View style={{ position: 'absolute', left: -4, top: -4, width: 10, height: 10, borderRadius: 5, backgroundColor: tints.danger.solid }} />
+                  </View>
+                )}
               </View>
             </ScrollView>
           </View>
-        </ScrollView>
-      )}
+        </View>
+      </ScrollView>
 
       {/* Live readout while a block is in the air, so the student can see the
-          slot they are dropping into without reading the block itself. */}
+          slot they are dropping into without reading the block itself. It
+          sits just under whatever covers the top of the grid. */}
       {isQuickEditMode && dragPreview && (
         <View
           pointerEvents="none"
-          style={{ position: 'absolute', top: 10, left: 0, right: 0, alignItems: 'center', zIndex: 1000 }}
+          style={{ position: 'absolute', top: dragScroll.visibleTop() + 8, left: 0, right: 0, alignItems: 'center', zIndex: 1000 }}
         >
           <View style={{
             flexDirection: 'row', alignItems: 'center', gap: 7,
@@ -940,7 +1204,7 @@ export default function TimetableGrid({ classes, isDark, isQuickEditMode = false
       {/* Quick Edit chrome. Nothing is shown while a block is actually being
           dragged — the panel sits exactly where a downward drag ends up. */}
       {isQuickEditMode && !draggingId && (
-        <View style={{ position: 'absolute', bottom: 10, left: getTimeColWidth(isExportMode) + 10, right: 10 }}>
+        <View style={{ position: 'absolute', bottom: bottomInset + 10, left: gutter + timeColWidth + 10, right: gutter + 10 }}>
           {/* One-line gesture hint, dismissible. It used to be a two-line card
               with a button, permanently covering the last hours of the day. */}
           {selectedClassIds.size === 0 && !hintDismissed && (
@@ -1100,3 +1364,5 @@ export default function TimetableGrid({ classes, isDark, isQuickEditMode = false
     </View>
   );
 }
+
+export default memo(TimetableGrid);

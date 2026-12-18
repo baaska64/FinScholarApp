@@ -161,6 +161,12 @@ async function run() {
     const { runOnboardingTests } = await import('../__tests__/onboarding.test.js');
     runOnboardingTests(harness.describe, harness.test);
 
+    const { runGuestEntryTests } = await import('../__tests__/guest-entry.test.js');
+    runGuestEntryTests(harness.describe, harness.test);
+
+    const { runAiQuotaTests } = await import('../__tests__/ai-quota.test.js');
+    runAiQuotaTests(harness.describe, harness.test);
+
     const { runSpotlightTests } = await import('../__tests__/spotlight.test.js');
     runSpotlightTests(harness.describe, harness.test);
 
@@ -199,6 +205,12 @@ async function run() {
 
     const { runSyncPlanTests } = await import('../__tests__/sync-plan.test.js');
     runSyncPlanTests(harness.describe, harness.test);
+
+    const { runThemeTests } = await import('../__tests__/theme.test.js');
+    runThemeTests(harness.describe, harness.test);
+
+    const { runScheduleModelTests } = await import('../__tests__/schedule-model.test.js');
+    runScheduleModelTests(harness.describe, harness.test);
 
   } catch (err) {
     console.error(`\n${RED}Fatal runner error:${RESET}`, err);

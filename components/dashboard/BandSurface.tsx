@@ -4,7 +4,9 @@ import HeroBackdrop from '@/components/dashboard/HeroBackdrop';
 
 interface BandSurfaceProps {
     isDark: boolean;
-    motif?: 'bubbles' | 'cards' | 'bars';
+    motif?: 'bubbles' | 'cards' | 'bars' | 'blocks' | 'none';
+    /** See `HeroBackdrop`'s `clearRight`. */
+    clearRight?: number;
     curve?: number;
     slant?: number;
     style?: StyleProp<ViewStyle>;
@@ -19,7 +21,7 @@ interface BandSurfaceProps {
  * height without either clipping or leaving a hole — so this measures itself
  * and redraws the backdrop at the measured height.
  */
-export default function BandSurface({ isDark, motif, curve = 0, slant = 0, style, children }: BandSurfaceProps) {
+export default function BandSurface({ isDark, motif, clearRight, curve = 0, slant = 0, style, children }: BandSurfaceProps) {
     const { width } = useWindowDimensions();
     const [h, setH] = useState(0);
 
@@ -32,7 +34,7 @@ export default function BandSurface({ isDark, motif, curve = 0, slant = 0, style
             }}
         >
             <View pointerEvents="none" style={{ position: 'absolute', top: 0, left: 0, right: 0, bottom: 0 }}>
-                {h > 0 && <HeroBackdrop width={width} height={h} curve={curve} slant={slant} motif={motif} isDark={isDark} />}
+                {h > 0 && <HeroBackdrop width={width} height={h} curve={curve} slant={slant} motif={motif} clearRight={clearRight} isDark={isDark} />}
             </View>
             {children}
         </View>

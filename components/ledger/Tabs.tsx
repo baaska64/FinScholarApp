@@ -3,8 +3,10 @@ import { View, Text, TouchableOpacity, ScrollView, Modal, Pressable } from 'reac
 import { Ionicons } from '@expo/vector-icons';
 import { useColorScheme } from 'nativewind';
 import { useRouter } from 'expo-router';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useSemesterContext } from '@/components/SemesterContext';
-import { getTheme, Radius, Shadows } from '@/constants/Theme';
+import { getTheme, getBrand, Radius, Shadows } from '@/constants/Theme';
+import { parseDateKey } from '@/utils/calendarModel';
 import SpotlightTarget from '@/components/spotlight/SpotlightTarget';
 
 export interface TabsProps {
@@ -87,8 +89,8 @@ export default function Tabs({
 
     if (renderTrigger) {
         return (
-            <View>
-                <SpotlightTarget id={spotlightId}>
+            <View style={{ maxWidth: '100%' }}>
+                <SpotlightTarget id={spotlightId} style={{ maxWidth: '100%' }}>
                     {renderTrigger(() => setModalVisible(true), buttonLabel)}
                 </SpotlightTarget>
                 {termModal}
@@ -228,6 +230,37 @@ interface TermSwitcherSheetProps {
     router: any;
 }
 
+/** Compact date span ("Aug 12 – Dec 11") for a semester row; null if undated. */
+function formatShortRange(startDate?: string, endDate?: string): string | null {
+    const fmt = (raw?: string) => {
+        if (!raw) return null;
+        const d = parseDateKey(raw) ?? new Date(raw);
+        if (!d || isNaN(d.getTime())) return null;
+        return d.toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
+    };
+    const start = fmt(startDate);
+    const end = fmt(endDate);
+    if (start && end) return `${start} – ${end}`;
+    if (start) return `Starts ${start}`;
+    if (end) return `Ends ${end}`;
+    return null;
+}
+
+/** One quiet metadata line describing what lives inside a semester. */
+function describeSemester(sem: any): string {
+    const parts: string[] = [];
+    const range = formatShortRange(sem?.startDate, sem?.endDate);
+    if (range) parts.push(range);
+
+    const subjectCount = Array.isArray(sem?.subjects) ? sem.subjects.length : 0;
+    const classCount = Array.isArray(sem?.classes) ? sem.classes.length : 0;
+
+    if (subjectCount > 0) parts.push(`${subjectCount} subject${subjectCount === 1 ? '' : 's'}`);
+    if (classCount > 0) parts.push(`${classCount} class${classCount === 1 ? '' : 'es'}`);
+    if (parts.length === 0) return 'No subjects yet';
+    return parts.join(' · ');
+}
+
 /**
  * The term picker sheet. Shared by both Tabs variants so the compact chip in a
  * screen header and the full-width selector open the exact same list.
@@ -243,114 +276,372 @@ function TermSwitcherSheet({
     close,
     router,
 }: TermSwitcherSheetProps) {
+    const theme = getTheme(isDark);
+    const brand = getBrand(isDark);
+    const insets = useSafeAreaInsets();
+
+    const totalTerms = years.reduce(
+        (acc: number, y: any) => acc + (Array.isArray(y?.semesters) ? y.semesters.length : 0),
+        0
+    );
+
+    const openManager = () => {
+        close();
+        router.push('/(tabs)/academic-manager');
+    };
+
     return (
-        <View className="flex-1 justify-end bg-black/60">
-            <Pressable className="flex-1" onPress={() => close()} />
-            
-            <View 
-                style={{ borderTopLeftRadius: Radius['4xl'], borderTopRightRadius: Radius['4xl'] }}
-                className={`pt-4 pb-10 px-6 max-h-[80%] ${isDark ? 'bg-slate-900' : 'bg-white'}`}
+        <View style={{ flex: 1, justifyContent: 'flex-end', backgroundColor: theme.overlay }}>
+            <Pressable style={{ flex: 1 }} onPress={close} />
+
+            <View
+                style={{
+                    maxHeight: '82%',
+                    borderTopLeftRadius: Radius['4xl'],
+                    borderTopRightRadius: Radius['4xl'],
+                    backgroundColor: theme.surface,
+                    borderTopWidth: 1,
+                    borderColor: theme.cardBorder,
+                    paddingTop: 10,
+                    paddingBottom: Math.max(18, insets.bottom + 10),
+                }}
             >
-                <View className="items-center mb-5">
-                    <View className={`w-12 h-1.5 rounded-full ${isDark ? 'bg-slate-700' : 'bg-slate-300'}`} />
+                {/* Grab handle */}
+                <View style={{ alignItems: 'center', marginBottom: 12 }}>
+                    <View style={{ width: 42, height: 4.5, borderRadius: 3, backgroundColor: theme.cardBorder }} />
                 </View>
-                
-                <View className="flex-row justify-between items-center mb-6">
-                    <View className="flex-row items-center">
-                        <View className={`w-8 h-8 rounded-full items-center justify-center mr-2.5 ${isDark ? 'bg-indigo-950/60' : 'bg-indigo-50'}`}>
-                            <Ionicons name="calendar-outline" size={18} color={isDark ? '#818cf8' : '#4f46e5'} />
+
+                {/* Header */}
+                <View
+                    style={{
+                        flexDirection: 'row',
+                        alignItems: 'center',
+                        justifyContent: 'space-between',
+                        paddingHorizontal: 20,
+                        marginBottom: 14,
+                    }}
+                >
+                    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 11, flex: 1 }}>
+                        <View
+                            style={{
+                                width: 38,
+                                height: 38,
+                                borderRadius: 13,
+                                alignItems: 'center',
+                                justifyContent: 'center',
+                                backgroundColor: brand.wash,
+                                borderWidth: 1,
+                                borderColor: brand.washLine,
+                            }}
+                        >
+                            <Ionicons name="calendar-outline" size={19} color={brand.ink} />
                         </View>
-                        <Text className={`font-nunito-black text-2xl ${isDark ? 'text-white' : 'text-slate-800'}`}>Select Term</Text>
+                        <View style={{ flex: 1 }}>
+                            <Text
+                                accessibilityRole="header"
+                                style={{
+                                    fontFamily: 'Nunito_900Black',
+                                    fontSize: 19,
+                                    letterSpacing: -0.3,
+                                    color: theme.text,
+                                }}
+                            >
+                                Switch Term
+                            </Text>
+                            <Text
+                                numberOfLines={1}
+                                style={{
+                                    fontFamily: 'Nunito_600SemiBold',
+                                    fontSize: 12,
+                                    color: theme.textTertiary,
+                                    marginTop: 1,
+                                }}
+                            >
+                                {years.length > 0
+                                    ? `${years.length} year${years.length === 1 ? '' : 's'} · ${totalTerms} term${totalTerms === 1 ? '' : 's'}`
+                                    : 'Choose where your subjects & schedule live'}
+                            </Text>
+                        </View>
                     </View>
-                    <TouchableOpacity 
-                        onPress={() => close()} 
+
+                    <TouchableOpacity
+                        onPress={close}
                         activeOpacity={0.7}
-                        className={`w-8 h-8 rounded-full items-center justify-center ${isDark ? 'bg-slate-800' : 'bg-slate-100'}`}
+                        accessibilityRole="button"
+                        accessibilityLabel="Close term switcher"
+                        style={{
+                            width: 34,
+                            height: 34,
+                            borderRadius: 17,
+                            alignItems: 'center',
+                            justifyContent: 'center',
+                            backgroundColor: theme.surfaceSecondary,
+                        }}
                     >
-                        <Ionicons name="close" size={20} color={isDark ? '#cbd5e1' : '#475569'} />
+                        <Ionicons name="close" size={18} color={theme.textSecondary} />
                     </TouchableOpacity>
                 </View>
 
-                <ScrollView showsVerticalScrollIndicator={false}>
-                    {years.length === 0 && (
-                        <View className="items-center py-8">
-                            <View className={`w-16 h-16 rounded-full items-center justify-center mb-4 ${isDark ? 'bg-indigo-900/30' : 'bg-indigo-50'}`}>
-                                <Ionicons name="school-outline" size={32} color={isDark ? '#818cf8' : '#4f46e5'} />
+                <ScrollView
+                    showsVerticalScrollIndicator={false}
+                    contentContainerStyle={{ paddingHorizontal: 20, paddingBottom: 8 }}
+                >
+                    {years.length === 0 ? (
+                        <View style={{ alignItems: 'center', paddingVertical: 24, paddingHorizontal: 12 }}>
+                            <View
+                                style={{
+                                    width: 64,
+                                    height: 64,
+                                    borderRadius: 22,
+                                    alignItems: 'center',
+                                    justifyContent: 'center',
+                                    backgroundColor: brand.wash,
+                                    borderWidth: 1,
+                                    borderColor: brand.washLine,
+                                    marginBottom: 14,
+                                }}
+                            >
+                                <Ionicons name="school-outline" size={30} color={brand.ink} />
                             </View>
-                            <Text className={`font-nunito-bold text-lg mb-2 ${isDark ? 'text-slate-300' : 'text-slate-700'}`}>No Terms Found</Text>
-                            <Text className={`font-nunito text-center px-4 mb-6 ${isDark ? 'text-slate-400' : 'text-slate-500'}`}>
-                                You need to set up your academic years and semesters before you can manage your classes and grades.
+                            <Text style={{ fontFamily: 'Nunito_900Black', fontSize: 17, color: theme.text, marginBottom: 6 }}>
+                                No academic terms yet
+                            </Text>
+                            <Text
+                                style={{
+                                    fontFamily: 'Nunito_400Regular',
+                                    fontSize: 13.5,
+                                    lineHeight: 19,
+                                    color: theme.textSecondary,
+                                    textAlign: 'center',
+                                    marginBottom: 20,
+                                    maxWidth: 280,
+                                }}
+                            >
+                                Create your first school year and semester so Fin knows where to store your classes and grades.
                             </Text>
                             <TouchableOpacity
-                                onPress={() => {
-                                    close();
-                                    router.push('/(tabs)/academic-manager');
-                                }}
+                                onPress={openManager}
                                 activeOpacity={0.8}
-                                style={{ borderRadius: Radius.full, ...Shadows.sm }}
-                                className={`px-6 py-3 flex-row items-center ${isDark ? 'bg-indigo-500' : 'bg-indigo-600'}`}
+                                accessibilityRole="button"
+                                style={{
+                                    paddingHorizontal: 22,
+                                    height: 46,
+                                    borderRadius: Radius.full,
+                                    backgroundColor: brand.solid,
+                                    borderBottomWidth: 2,
+                                    borderBottomColor: brand.heroTo,
+                                    flexDirection: 'row',
+                                    alignItems: 'center',
+                                    gap: 7,
+                                }}
                             >
-                                <Ionicons name="add" size={20} color="white" />
-                                <Text className="font-nunito-bold text-white ml-2 text-sm">Setup Academic Term</Text>
+                                <Ionicons name="add-circle" size={18} color="#ffffff" />
+                                <Text style={{ fontFamily: 'Nunito_800ExtraBold', fontSize: 14, color: '#ffffff' }}>
+                                    Set up academic term
+                                </Text>
                             </TouchableOpacity>
                         </View>
-                    )}
-                    
-                    {years.map((year: any) => (
-                        <View key={year.id} className="mb-6">
-                            <View className="flex-row items-center mb-3 px-2">
-                                <Ionicons name="school-outline" size={18} color={isDark ? '#818cf8' : '#4f46e5'} />
-                                <Text className={`font-nunito-bold text-base ml-2 ${isDark ? 'text-slate-300' : 'text-slate-700'}`}>
-                                    {year.name}
-                                </Text>
-                            </View>
-                            
-                            <View 
-                                style={{ borderRadius: Radius['2xl'] }}
-                                className={`overflow-hidden border ${isDark ? 'bg-slate-800/80 border-slate-700/70' : 'bg-slate-50/80 border-slate-200/80'}`}
-                            >
-                                {(!year.semesters || year.semesters.length === 0) && (
-                                    <View className="p-4">
-                                        <Text className={`font-nunito text-sm italic ${isDark ? 'text-slate-500' : 'text-slate-400'}`}>No semesters added.</Text>
+                    ) : (
+                        years.map((year: any) => {
+                            const sems = Array.isArray(year?.semesters) ? year.semesters : [];
+                            const yearHasActive = year.id === activeYearId;
+
+                            return (
+                                <View key={year.id} style={{ marginBottom: 16 }}>
+                                    <View
+                                        style={{
+                                            flexDirection: 'row',
+                                            alignItems: 'center',
+                                            justifyContent: 'space-between',
+                                            paddingHorizontal: 4,
+                                            marginBottom: 8,
+                                        }}
+                                    >
+                                        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                                            <Ionicons
+                                                name="school-outline"
+                                                size={14}
+                                                color={yearHasActive ? brand.ink : theme.textTertiary}
+                                            />
+                                            <Text
+                                                style={{
+                                                    fontFamily: 'Nunito_800ExtraBold',
+                                                    fontSize: 11.5,
+                                                    letterSpacing: 0.7,
+                                                    textTransform: 'uppercase',
+                                                    color: yearHasActive ? brand.ink : theme.textTertiary,
+                                                }}
+                                            >
+                                                {year.name}
+                                            </Text>
+                                        </View>
+                                        <Text style={{ fontFamily: 'Nunito_700Bold', fontSize: 11, color: theme.textTertiary }}>
+                                            {sems.length} term{sems.length === 1 ? '' : 's'}
+                                        </Text>
                                     </View>
-                                )}
-                                {year.semesters?.map((sem: any, index: number) => {
-                                    const isSelected = year.id === activeYearId && sem.id === activeSemId;
-                                    return (
-                                        <TouchableOpacity
-                                            key={sem.id}
-                                            activeOpacity={0.7}
-                                            onPress={() => {
-                                                if (onSelectYear) onSelectYear(year.id);
-                                                if (onSelectSem) onSelectSem(sem.id);
-                                                setYearAndSemester(year.id, sem.id);
-                                                close();
-                                            }}
-                                            className={`flex-row items-center justify-between p-4 ${
-                                                index !== year.semesters.length - 1 
-                                                    ? (isDark ? 'border-b border-slate-700/60' : 'border-b border-slate-200/80') 
-                                                    : ''
-                                            } ${isSelected ? (isDark ? 'bg-indigo-950/40' : 'bg-indigo-50/80') : ''}`}
-                                        >
-                                            <View className="flex-row items-center">
-                                                <Text className={`font-nunito-bold text-base ${
-                                                    isSelected 
-                                                        ? (isDark ? 'text-indigo-400' : 'text-indigo-600') 
-                                                        : (isDark ? 'text-slate-200' : 'text-slate-700')
-                                                }`}>
-                                                    {sem.name}
+
+                                    <View
+                                        style={{
+                                            borderRadius: Radius['2xl'],
+                                            overflow: 'hidden',
+                                            backgroundColor: isDark ? theme.surfaceSecondary : theme.background,
+                                            borderWidth: 1,
+                                            borderColor: theme.cardBorder,
+                                            borderBottomWidth: 2,
+                                            borderBottomColor: theme.lip,
+                                        }}
+                                    >
+                                        {sems.length === 0 ? (
+                                            <View style={{ padding: 14 }}>
+                                                <Text style={{ fontFamily: 'Nunito_600SemiBold', fontSize: 13, color: theme.textTertiary }}>
+                                                    No semesters added in this year.
                                                 </Text>
                                             </View>
-                                            {isSelected && (
-                                                <Ionicons name="checkmark-circle" size={22} color={isDark ? '#818cf8' : '#4f46e5'} />
-                                            )}
-                                        </TouchableOpacity>
-                                    );
-                                })}
-                            </View>
-                        </View>
-                    ))}
+                                        ) : (
+                                            sems.map((sem: any, index: number) => {
+                                                const isSelected = year.id === activeYearId && sem.id === activeSemId;
+                                                const meta = describeSemester(sem);
+                                                return (
+                                                    <TouchableOpacity
+                                                        key={sem.id}
+                                                        activeOpacity={0.75}
+                                                        accessibilityRole="radio"
+                                                        accessibilityState={{ selected: isSelected }}
+                                                        accessibilityLabel={`${year.name}, ${sem.name}. ${meta}`}
+                                                        onPress={() => {
+                                                            if (onSelectYear) onSelectYear(year.id);
+                                                            if (onSelectSem) onSelectSem(sem.id);
+                                                            setYearAndSemester(year.id, sem.id);
+                                                            close();
+                                                        }}
+                                                        style={{
+                                                            flexDirection: 'row',
+                                                            alignItems: 'center',
+                                                            paddingVertical: 13,
+                                                            paddingHorizontal: 15,
+                                                            backgroundColor: isSelected ? brand.wash : (isDark ? theme.surface : '#ffffff'),
+                                                        }}
+                                                    >
+                                                        {index > 0 && (
+                                                            <View
+                                                                pointerEvents="none"
+                                                                style={{
+                                                                    position: 'absolute',
+                                                                    top: 0,
+                                                                    left: 15,
+                                                                    right: 15,
+                                                                    height: 1,
+                                                                    backgroundColor: theme.cardBorder,
+                                                                }}
+                                                            />
+                                                        )}
+                                                        {isSelected && (
+                                                            <View
+                                                                pointerEvents="none"
+                                                                style={{
+                                                                    position: 'absolute',
+                                                                    left: 0,
+                                                                    top: 0,
+                                                                    bottom: 0,
+                                                                    width: 3.5,
+                                                                    backgroundColor: brand.solid,
+                                                                }}
+                                                            />
+                                                        )}
+
+                                                        <View style={{ flex: 1, marginRight: 12 }}>
+                                                            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 7 }}>
+                                                                <Text
+                                                                    numberOfLines={1}
+                                                                    style={{
+                                                                        fontFamily: isSelected ? 'Nunito_800ExtraBold' : 'Nunito_700Bold',
+                                                                        fontSize: 15,
+                                                                        color: isSelected ? brand.ink : theme.text,
+                                                                    }}
+                                                                >
+                                                                    {sem.name}
+                                                                </Text>
+                                                                {isSelected && (
+                                                                    <View
+                                                                        style={{
+                                                                            paddingHorizontal: 7,
+                                                                            paddingVertical: 1.5,
+                                                                            borderRadius: Radius.full,
+                                                                            backgroundColor: brand.solid,
+                                                                        }}
+                                                                    >
+                                                                        <Text style={{ fontFamily: 'Nunito_800ExtraBold', fontSize: 10, color: '#ffffff' }}>
+                                                                            Active
+                                                                        </Text>
+                                                                    </View>
+                                                                )}
+                                                            </View>
+                                                            <Text
+                                                                numberOfLines={1}
+                                                                style={{
+                                                                    fontFamily: 'Nunito_600SemiBold',
+                                                                    fontSize: 12,
+                                                                    color: theme.textTertiary,
+                                                                    marginTop: 2,
+                                                                }}
+                                                            >
+                                                                {meta}
+                                                            </Text>
+                                                        </View>
+
+                                                        <Ionicons
+                                                            name={isSelected ? 'checkmark-circle' : 'ellipse-outline'}
+                                                            size={21}
+                                                            color={isSelected ? brand.solid : theme.cardBorder}
+                                                        />
+                                                    </TouchableOpacity>
+                                                );
+                                            })
+                                        )}
+                                    </View>
+                                </View>
+                            );
+                        })
+                    )}
                 </ScrollView>
+
+                {/* Pinned footer — quick hop to create/edit/rename terms */}
+                {years.length > 0 && (
+                    <View
+                        style={{
+                            paddingHorizontal: 20,
+                            paddingTop: 10,
+                            borderTopWidth: 1,
+                            borderTopColor: theme.cardBorder,
+                        }}
+                    >
+                        <TouchableOpacity
+                            onPress={openManager}
+                            activeOpacity={0.75}
+                            accessibilityRole="button"
+                            accessibilityLabel="Manage academic terms"
+                            style={{
+                                height: 46,
+                                borderRadius: Radius.xl,
+                                paddingHorizontal: 14,
+                                flexDirection: 'row',
+                                alignItems: 'center',
+                                justifyContent: 'center',
+                                gap: 7,
+                                backgroundColor: theme.surfaceSecondary,
+                                borderWidth: 1,
+                                borderColor: theme.cardBorder,
+                                borderBottomWidth: 2,
+                                borderBottomColor: theme.lip,
+                            }}
+                        >
+                            <Ionicons name="options-outline" size={16} color={theme.textSecondary} />
+                            <Text style={{ fontFamily: 'Nunito_800ExtraBold', fontSize: 13.5, color: theme.textSecondary }}>
+                                Manage academic terms
+                            </Text>
+                        </TouchableOpacity>
+                    </View>
+                )}
             </View>
         </View>
     );

@@ -4,6 +4,15 @@ import {
   toLedgerDateString,
   deriveOnboardingProgress,
   createTermInLedger,
+  classifyIntro,
+  shouldPresentIntro,
+  shouldStartTour,
+  shouldPersistOnDismiss,
+  readChosenGradingSystem,
+  applyGradingChoice,
+  ledgerHasTerm,
+  buildIntroSteps,
+  firstMoveHref,
 } from '../utils/onboardingProgress.ts';
 
 /** Deterministic ids so assertions do not depend on Math.random. */
@@ -205,6 +214,163 @@ export function runOnboardingTests(describe, test) {
       const progress = deriveOnboardingProgress(res.data, res.yearId, res.semId);
       assert.strictEqual(progress.hasTerm, true);
       assert.strictEqual(progress.hasSubjects, false);
+    });
+  });
+
+  describe('Onboarding Suite 4: Post-Login Intro Gating', () => {
+    test('O4.1 Completed flag overrides pending, session, and ledger', () => {
+      assert.deepStrictEqual(
+        classifyIntro({ completed: true, pending: true, hasLedger: false, hasSession: false }),
+        { state: 'done', markExisting: false, writePending: false }
+      );
+      assert.deepStrictEqual(
+        classifyIntro({ completed: true, pending: false, hasLedger: true, hasSession: true }),
+        { state: 'done', markExisting: false, writePending: false }
+      );
+    });
+
+    test('O4.2 Pending survives sign-in and cloud ledger download before finish', () => {
+      assert.deepStrictEqual(
+        classifyIntro({ completed: false, pending: true, hasLedger: true, hasSession: true }),
+        { state: 'pending', markExisting: false, writePending: false }
+      );
+    });
+
+    test('O4.3 Existing ledger with no flags marks upgrading user onboarded', () => {
+      assert.deepStrictEqual(
+        classifyIntro({ completed: false, pending: false, hasLedger: true, hasSession: false }),
+        { state: 'done', markExisting: true, writePending: false }
+      );
+    });
+
+    test('O4.4 Existing session with no flags marks upgrading user onboarded', () => {
+      assert.deepStrictEqual(
+        classifyIntro({ completed: false, pending: false, hasLedger: false, hasSession: true }),
+        { state: 'done', markExisting: true, writePending: false }
+      );
+    });
+
+    test('O4.5 Brand-new install returns pending and writes pending flag', () => {
+      assert.deepStrictEqual(
+        classifyIntro({ completed: false, pending: false, hasLedger: false, hasSession: false }),
+        { state: 'pending', markExisting: false, writePending: true }
+      );
+    });
+
+    test('O4.6 shouldPresentIntro only fires once while pending', () => {
+      assert.strictEqual(shouldPresentIntro({ state: 'pending', alreadyPresented: false, tabsFocused: true }), true);
+      assert.strictEqual(shouldPresentIntro({ state: 'pending', alreadyPresented: true, tabsFocused: true }), false);
+      assert.strictEqual(shouldPresentIntro({ state: 'done', alreadyPresented: false, tabsFocused: true }), false);
+    });
+
+    test('O4.6b shouldPresentIntro waits while (tabs) is mounted under Welcome', () => {
+      // `unstable_settings.initialRouteName: '(tabs)'` mounts the tabs beneath
+      // index/welcome on a cold start, so mounted is not the same as arrived.
+      assert.strictEqual(shouldPresentIntro({ state: 'pending', alreadyPresented: false, tabsFocused: false }), false);
+    });
+
+    test('O4.7 Spotlight tour stays blocked while intro is pending', () => {
+      assert.strictEqual(
+        shouldStartTour({ ready: true, seen: false, focused: true, introState: 'pending', tourActive: false }),
+        false
+      );
+      assert.strictEqual(
+        shouldStartTour({ ready: true, seen: false, focused: true, introState: 'done', tourActive: false }),
+        true
+      );
+      assert.strictEqual(
+        shouldStartTour({ ready: true, seen: true, focused: true, introState: 'done', tourActive: false }),
+        false
+      );
+      assert.strictEqual(
+        shouldStartTour({ ready: true, seen: false, focused: false, introState: 'done', tourActive: false }),
+        false
+      );
+      assert.strictEqual(
+        shouldStartTour({ ready: true, seen: false, focused: true, introState: 'done', tourActive: true }),
+        false
+      );
+    });
+
+    test('O4.8 Replay never persists completion on dismiss', () => {
+      assert.strictEqual(shouldPersistOnDismiss({ isReplay: true, alreadyCompleted: false }), false);
+      assert.strictEqual(shouldPersistOnDismiss({ isReplay: false, alreadyCompleted: false }), true);
+      assert.strictEqual(shouldPersistOnDismiss({ isReplay: false, alreadyCompleted: true }), false);
+    });
+  });
+
+  describe('Onboarding Suite 5: Intro Grading Answer', () => {
+    test('O5.1 Only an explicit, known scale counts as already chosen', () => {
+      assert.strictEqual(readChosenGradingSystem(null), null);
+      assert.strictEqual(readChosenGradingSystem({ settings: {} }), null);
+      assert.strictEqual(readChosenGradingSystem({ settings: { gradingSystem: 'BOGUS' } }), null);
+      assert.strictEqual(readChosenGradingSystem({ settings: { gradingSystem: '4_IS_BEST' } }), '4_IS_BEST');
+    });
+
+    test('O5.2 With no ledger and nothing to race, the answer starts the dashboard default ledger', () => {
+      assert.deepStrictEqual(applyGradingChoice(null, 'PERCENT', { canCreate: true }), {
+        settings: { gradingSystem: 'PERCENT' },
+        years: [],
+      });
+    });
+
+    test('O5.3 Before a signed-in first sync settles, no racing fresh ledger is created', () => {
+      assert.strictEqual(applyGradingChoice(null, 'PERCENT', { canCreate: false }), null);
+    });
+
+    test('O5.4 The same answer writes nothing', () => {
+      const data = { settings: { gradingSystem: '1_IS_BEST' }, years: [] };
+      assert.strictEqual(applyGradingChoice(data, '1_IS_BEST', { canCreate: true }), null);
+    });
+
+    test('O5.5 A new answer returns a copy and leaves the rest of the ledger alone', () => {
+      const data = { settings: { gradingSystem: '1_IS_BEST', dailyGoal: 20 }, years: [{ id: 'y1' }] };
+      const next = applyGradingChoice(data, '5_IS_BEST', { canCreate: false });
+      assert.notStrictEqual(next, data);
+      assert.strictEqual(data.settings.gradingSystem, '1_IS_BEST');
+      assert.deepStrictEqual(next, { settings: { gradingSystem: '5_IS_BEST', dailyGoal: 20 }, years: [{ id: 'y1' }] });
+    });
+  });
+
+  describe('Onboarding Suite 6: Intro Term Step and First Move', () => {
+    test('O6.1 A term means a semester, not just a year', () => {
+      assert.strictEqual(ledgerHasTerm(null), false);
+      assert.strictEqual(ledgerHasTerm({ years: [] }), false);
+      assert.strictEqual(ledgerHasTerm({ years: [{ id: 'y', semesters: [] }] }), false);
+      assert.strictEqual(ledgerHasTerm({ years: [{ id: 'y', semesters: [{ id: 's' }] }] }), true);
+    });
+
+    test('O6.2 The term question is asked only when there is no term', () => {
+      assert.deepStrictEqual(buildIntroSteps({ needsTerm: true }), ['intro', 'grading', 'term', 'reminders', 'start']);
+      assert.deepStrictEqual(buildIntroSteps({ needsTerm: false }), ['intro', 'grading', 'reminders', 'start']);
+    });
+
+    test('O6.3 Every step list starts with the hello and ends with the first move', () => {
+      for (const needsTerm of [true, false]) {
+        const steps = buildIntroSteps({ needsTerm });
+        assert.strictEqual(steps[0], 'intro');
+        assert.strictEqual(steps[steps.length - 1], 'start');
+      }
+    });
+
+    test('O6.4 The first move hands off to the right tab with a one-shot trigger', () => {
+      assert.strictEqual(firstMoveHref('scan', 42), '/(tabs)/schedule?action=scan&trigger=42');
+      assert.strictEqual(firstMoveHref('subject', 42), '/(tabs)/grades?action=addSubject&trigger=42');
+      assert.strictEqual(firstMoveHref('explore', 42), null);
+      assert.strictEqual(firstMoveHref(null, 42), null);
+    });
+
+    test('O6.5 The term the intro creates is a normal term the checklist counts as done', () => {
+      const { data, yearId, semId } = createTermInLedger(
+        { settings: { gradingSystem: '1_IS_BEST' }, years: [] },
+        '2026 - 2027',
+        '2nd Semester',
+        { generateId: seqIdFactory('t') }
+      );
+      assert.strictEqual(ledgerHasTerm(data), true);
+      assert.strictEqual(data.settings.gradingSystem, '1_IS_BEST');
+      const progress = deriveOnboardingProgress(data, yearId, semId);
+      assert.deepStrictEqual(progress, { hasTerm: true, hasSubjects: false, hasClasses: false, hasTasks: false });
     });
   });
 }

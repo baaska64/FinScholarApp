@@ -6,6 +6,21 @@ console.log("RevenueCat webhook function started!")
 
 serve(async (req) => {
   try {
+    // RevenueCat sends the Authorization header configured in its dashboard
+    // (Project settings -> Integrations -> Webhooks). Without this check anyone
+    // who knows the URL could POST an INITIAL_PURCHASE for any user id and give
+    // them Premium. Enforced once the REVENUECAT_WEBHOOK_AUTH secret is set, so
+    // deploying this never breaks webhooks before the dashboard side matches.
+    const expectedAuth = Deno.env.get("REVENUECAT_WEBHOOK_AUTH");
+    if (expectedAuth) {
+      const got = req.headers.get("authorization") ?? "";
+      if (got !== expectedAuth && got !== `Bearer ${expectedAuth}`) {
+        return new Response("Unauthorized", { status: 401 });
+      }
+    } else {
+      console.warn("REVENUECAT_WEBHOOK_AUTH is not set; webhook is unauthenticated.");
+    }
+
     const payload = await req.json();
     const event = payload.event;
     
@@ -33,11 +48,14 @@ serve(async (req) => {
     const supabaseKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") ?? "";
     const supabase = createClient(supabaseUrl, supabaseKey);
 
-    // Update the profile securely
-    const { error } = await supabase
+    // Update the profile securely. An expiring subscription never takes
+    // Premium away from an Early Bird: theirs is a lifetime grant.
+    let update = supabase
       .from('profiles')
       .update({ is_premium: isPremium })
       .eq('id', userId);
+    if (!isPremium) update = update.eq('early_bird', false);
+    const { error } = await update;
 
     if (error) {
       console.error("Error updating profile:", error);

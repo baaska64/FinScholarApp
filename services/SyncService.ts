@@ -9,6 +9,9 @@ import {
 } from '../utils/syncPlan';
 
 export type SyncState = 'offline' | 'syncing' | 'saved' | 'conflict';
+
+/** Saves this close together share one widget and notification refresh. */
+const SIDE_EFFECTS_DELAY_MS = 900;
 export type ConflictResolution = 'keep_local' | 'keep_remote';
 
 class SyncServiceClass {
@@ -30,14 +33,18 @@ class SyncServiceClass {
   private pushQueue: PushQueue<any> = emptyPushQueue();
   private pushTimer: ReturnType<typeof setTimeout> | null = null;
   private pushInFlight: Promise<void> | null = null;
+  private sideEffectsTimer: ReturnType<typeof setTimeout> | null = null;
 
   constructor() {
     this.loadLocalPremium();
     this.listenForAuthChanges();
     // The OS may suspend or kill a backgrounded app before the throttle
-    // window ends, so anything queued goes now.
+    // window ends, so anything queued goes now — widgets included.
     AppState.addEventListener('change', (next) => {
-      if (next !== 'active') this.flushPendingPush().catch(console.error);
+      if (next !== 'active') {
+        this.flushSideEffects();
+        this.flushPendingPush().catch(console.error);
+      }
     });
   }
 
@@ -74,6 +81,15 @@ class SyncServiceClass {
 
   public getIsPremium() {
     return this.isPremiumUser;
+  }
+
+  /**
+   * True once the first sync after sign-in has settled (always true for a
+   * guest after their first sync). The intro waits on it before creating a
+   * ledger, so a returning student's cloud ledger is not raced by a fresh one.
+   */
+  public isInitialSyncComplete() {
+    return this.initialSyncComplete;
   }
 
   public async setPremiumUser(status: boolean) {
@@ -145,6 +161,31 @@ class SyncServiceClass {
     await this.triggerSideEffects();
   }
 
+  /**
+   * Widgets and notifications follow the ledger once a burst of saves settles.
+   *
+   * Every save used to re-read and re-parse the whole ledger, reschedule
+   * notifications and redraw every placed widget on the JS thread, 50ms after
+   * the save. Logging attendance is a run of taps a second apart, so each tap
+   * landed while the previous one's redraw still held the thread — the lag the
+   * schedule tab was known for. One pass after the last save is the same
+   * result; backgrounding the app runs it at once.
+   */
+  private scheduleSideEffects() {
+    if (this.sideEffectsTimer) clearTimeout(this.sideEffectsTimer);
+    this.sideEffectsTimer = setTimeout(() => {
+      this.sideEffectsTimer = null;
+      this.triggerSideEffects();
+    }, SIDE_EFFECTS_DELAY_MS);
+  }
+
+  private flushSideEffects() {
+    if (!this.sideEffectsTimer) return;
+    clearTimeout(this.sideEffectsTimer);
+    this.sideEffectsTimer = null;
+    this.triggerSideEffects();
+  }
+
   private async triggerSideEffects() {
     try {
       const dataStr = await AsyncStorage.getItem('grade_ledger_v2_data');
@@ -166,15 +207,8 @@ class SyncServiceClass {
     // Notify listeners so they can update state
     this.dataChangeListeners.forEach(l => l());
 
-    // YIELD THE EVENT LOOP (50ms delay): 
-    // This allows React to immediately repaint the UI (e.g. show the checkmark) 
-    // before we freeze the JS thread generating the native widget image.
-    await new Promise(resolve => setTimeout(resolve, 50));
-    
-    // Now we can do heavy side effects (widget generation) safely.
-    // We still await this so if the OS suspends the app, it waits for the widget.
-    await this.triggerSideEffects();
-    
+    this.scheduleSideEffects();
+
     // Only push to remote if initial sync has completed.
     // This prevents guest data from silently overwriting the user's cloud data
     // before the conflict check has run.

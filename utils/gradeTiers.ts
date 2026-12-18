@@ -44,6 +44,27 @@ export function getGradeTierLabel(percent: number, hasData: boolean = true): str
     return getGradeTier(percent, hasData).label;
 }
 
+/**
+ * Compact label for the student's term/overall standing in the active grading
+ * system ("Sem GPA", "Term GWA", "Sem Avg"). Keeps "GWA" for `1_IS_BEST` and
+ * unrecognized/missing values so existing Philippine ledgers never shift.
+ */
+export function getStandingLabel(system?: string | null): 'GWA' | 'GPA' | 'Avg' {
+    if (system === '4_IS_BEST' || system === '5_IS_BEST') return 'GPA';
+    if (system === 'PERCENT') return 'Avg';
+    return 'GWA';
+}
+
+/**
+ * Prose noun for sentences like "in your GPA" / "excluded from average
+ * calculations" where "your Avg" would read clipped.
+ */
+export function getStandingNoun(system?: string | null): 'GWA' | 'GPA' | 'average' {
+    if (system === '4_IS_BEST' || system === '5_IS_BEST') return 'GPA';
+    if (system === 'PERCENT') return 'average';
+    return 'GWA';
+}
+
 function withAlpha(hex: string, alpha: number): string {
     const h = hex.replace('#', '');
     const n = parseInt(h.length === 3 ? h.split('').map((c) => c + c).join('') : h, 16);

@@ -8,19 +8,25 @@ import { useColorScheme } from 'nativewind';
 import { supabase } from '@/services/supabaseClient';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { router, useFocusEffect } from 'expo-router';
+import { useFocusedRef } from '@/components/useFocusedRef';
 import { Calculator } from '@/utils/calculator';
 import { readUngradedMode } from '@/utils/gradeEntry';
+import { getStandingLabel } from '@/utils/gradeTiers';
 import Tabs from '@/components/ledger/Tabs';
 import { useSemesterContext } from '@/components/SemesterContext';
 import { getTheme, getTints, getBrand, Radius } from '@/constants/Theme';
 import HeroBackdrop from '@/components/dashboard/HeroBackdrop';
+import BandSurface from '@/components/dashboard/BandSurface';
 import { DashboardSkeleton } from '@/components/ui/LoadingSkeleton';
 import SectionHeader from '@/components/ui/SectionHeader';
 import AnimatedPressable from '@/components/ui/AnimatedPressable';
 import Badge from '@/components/ui/Badge';
 import Card from '@/components/ui/Card';
+import FinPose, { FinPoseName } from '@/components/ui/FinPose';
+import { countLedgerContent, shouldShowBackupNudge, backupNudgeBody } from '@/utils/guestEntry';
 import ProgressBar from '@/components/ui/ProgressBar';
 import { SyncService } from '@/services/SyncService';
+import { AlertService } from '@/components/CustomAlert';
 import PremiumPaywallModal from '@/components/PremiumPaywallModal';
 import DevMenuModal from '@/components/DevMenuModal';
 import ScheduleScannerModal from '@/components/schedule/ScheduleScannerModal';
@@ -28,12 +34,14 @@ import { ensureSubjectExists } from '@/utils/subjectRegistry';
 import { normalizeScheduleDays, parseClassHour, parseClassDuration } from '@/utils/scheduleParsing';
 import TermSetupModal from '@/components/onboarding/TermSetupModal';
 import GettingStartedCard, { buildGettingStartedSteps } from '@/components/onboarding/GettingStartedCard';
+import FirstRunChecklist from '@/components/onboarding/FirstRunChecklist';
 import { OnboardingService } from '@/services/OnboardingService';
 import SpotlightTarget from '@/components/spotlight/SpotlightTarget';
 import { useScreenTour } from '@/components/spotlight/useScreenTour';
 import { useSpotlight } from '@/components/spotlight/SpotlightProvider';
 import { SPOTLIGHT_IDS, TOUR_KEYS, MAIN_TOUR } from '@/constants/tours';
 import { useTabBarHeight } from '@/components/CustomTabBar';
+import { readAttendanceTarget, summarizeAttendance } from '@/utils/attendanceModel';
 
 
 const FIN_QUOTES = [
@@ -172,6 +180,11 @@ export default function DashboardScreen() {
     const [showScannerModal, setShowScannerModal] = useState(false);
     const [showTermSetup, setShowTermSetup] = useState(false);
     const [checklistDismissed, setChecklistDismissed] = useState(true);
+    // Guest backup banner inputs. `authKnown` keeps it from flashing for a
+    // signed-in student while `user` is still null on first render.
+    const [authKnown, setAuthKnown] = useState(false);
+    const [guestEnteredAt, setGuestEnteredAt] = useState<number | null>(null);
+    const [nudgeSnoozedAt, setNudgeSnoozedAt] = useState<number | null>(null);
     const [isPremium, setIsPremium] = useState(false);
     
     const { selectedYear: activeYearId, selectedSemester: activeSemId } = useSemesterContext();
@@ -216,10 +229,31 @@ export default function DashboardScreen() {
         OnboardingService.dismissChecklist();
     }, []);
 
+    const loadNudgeState = useCallback(() => {
+        OnboardingService.getGuestEnteredAt().then(setGuestEnteredAt);
+        OnboardingService.getBackupNudgeSnoozedAt().then(setNudgeSnoozedAt);
+    }, []);
+
+    const handleSnoozeBackupNudge = useCallback(() => {
+        const now = Date.now();
+        setNudgeSnoozedAt(now);
+        OnboardingService.snoozeBackupNudge(now);
+    }, []);
+
     const gettingStartedSteps = useMemo(
         () => buildGettingStartedSteps(data, activeYearId, activeSemId, () => setShowTermSetup(true)),
         [data, activeYearId, activeSemId]
     );
+
+    const ledgerCounts = useMemo(() => countLedgerContent(data), [data]);
+    const showBackupNudge = authKnown && shouldShowBackupNudge({
+        isGuest: !user,
+        subjectCount: ledgerCounts.subjects,
+        taskCount: ledgerCounts.tasks,
+        guestEnteredAt,
+        snoozedAt: nudgeSnoozedAt,
+        now: Date.now(),
+    });
 
     // The welcome tour points at controls on this screen and the tab bar, so it
     // waits until the dashboard has rendered its real content.
@@ -230,9 +264,11 @@ export default function DashboardScreen() {
         startTour(MAIN_TOUR, { key: TOUR_KEYS.main });
     }, [startTour]);
 
+    const focused = useFocusedRef();
     useEffect(() => {
         supabase.auth.getSession().then(({ data: { session } }) => {
             setUser(session?.user ?? null);
+            setAuthKnown(true);
             // Restore premium status from Supabase on app launch
             if (session?.user) {
                 SyncService.checkAndRestorePremium().then(() => {
@@ -255,6 +291,8 @@ export default function DashboardScreen() {
 
         const unsubscribeSync = SyncService.subscribeDataChange(async () => {
             setIsPremium(SyncService.getIsPremium());
+            // Off screen, skip the reload; focus reloads anyway (see useFocusedRef).
+            if (!focused.current) return;
             try {
                 const str = await AsyncStorage.getItem('grade_ledger_v2_data');
                 if (str) {
@@ -306,7 +344,8 @@ export default function DashboardScreen() {
         useCallback(() => {
             loadData();
             OnboardingService.isChecklistDismissed().then((dismissed) => setChecklistDismissed(dismissed));
-        }, [user])
+            loadNudgeState();
+        }, [user, loadNudgeState])
     );
 
     const onRefresh = async () => {
@@ -316,11 +355,40 @@ export default function DashboardScreen() {
         setRefreshing(false);
     };
 
+    const handleOpenScanner = () => {
+        const sem = data?.years?.find((y: any) => y.id === activeYearId)?.semesters?.find((s: any) => s.id === activeSemId);
+        if (!sem) {
+            const hasAnyTerm = Array.isArray(data?.years) && data.years.length > 0;
+            AlertService.alert(
+                hasAnyTerm ? 'Select a term first' : 'Create a term first',
+                hasAnyTerm
+                    ? 'Pick an active semester from the term switcher at the top before scanning your schedule.'
+                    : 'Set up your first academic year and semester so Fin knows where to save your scanned classes.',
+                hasAnyTerm
+                    ? [{ text: 'OK' }]
+                    : [
+                        { text: 'Cancel', style: 'cancel' },
+                        { text: 'Set up term', onPress: () => setShowTermSetup(true) },
+                    ]
+            );
+            return;
+        }
+        setShowScannerModal(true);
+    };
+
     const handleScannedClasses = (scannedClasses: any[]) => {
-        let nd = { ...data };
+        let nd = JSON.parse(JSON.stringify(data));
         const sem = nd.years?.find((y: any) => y.id === activeYearId)?.semesters?.find((s: any) => s.id === activeSemId);
-        if (!sem) return;
-        
+        if (!sem) {
+            setShowScannerModal(false);
+            AlertService.alert(
+                'No term selected',
+                'Please create or select an academic term first, then scan your schedule again.'
+            );
+            return;
+        }
+
+        let addedBlocks = 0;
         const safeScanned = scannedClasses || [];
         safeScanned.forEach((sc: any) => {
             const className = sc.name || sc.subject || sc.class || 'Unnamed Class';
@@ -356,6 +424,7 @@ export default function DashboardScreen() {
                         subjectId,
                         absences: 0, lates: 0, cuts: 0
                     });
+                    addedBlocks++;
                 });
             } else if (Array.isArray(sc.schedules) && sc.schedules.length > 0) {
                 sc.schedules.forEach((sch: any) => {
@@ -379,6 +448,7 @@ export default function DashboardScreen() {
                             subjectId,
                             absences: 0, lates: 0, cuts: 0
                         });
+                        addedBlocks++;
                     });
                 });
             }
@@ -388,6 +458,14 @@ export default function DashboardScreen() {
         AsyncStorage.setItem('grade_ledger_v2_data', JSON.stringify(nd));
         SyncService.pushLocalChanges(nd);
         setShowScannerModal(false);
+        AlertService.alert(
+            'Schedule imported',
+            `Added ${addedBlocks} class session${addedBlocks === 1 ? '' : 's'} to ${sem.name}.`,
+            [
+                { text: 'Stay here', style: 'cancel' },
+                { text: 'View schedule', onPress: () => router.push('/(tabs)/schedule') },
+            ]
+        );
     };
 
     if (!data) {
@@ -429,68 +507,13 @@ export default function DashboardScreen() {
         return { percent, daysPassed, totalDays };
     })() : { percent: 0, daysPassed: 0, totalDays: 0 };
 
-    // Metric 4: Overall Attendance % (past non-cancelled attended hours / total conducted hours * 100)
-    const overallAttendance = currentSem ? (() => {
-        if (!currentSem.classes || currentSem.classes.length === 0) return 100;
-        const startDateStr = currentSem.startDate || getLocalDateString();
-        const endDateStr = currentSem.endDate || getLocalDateString(new Date(Date.now() + 1000 * 60 * 60 * 24 * 120));
-        const attendanceLog = currentSem.attendanceLog || {};
-        
-        const startMs = parseSemDate(startDateStr);
-        const endMs = parseSemDate(endDateStr);
-        if (isNaN(startMs) || isNaN(endMs)) return 100;
-
-        const start = new Date(startMs);
-        const end = new Date(endMs);
-        end.setHours(23, 59, 59, 999);
-        const now = new Date();
-        
-        const limitDate = now < end ? now : end;
-        
-        let totalConductedHours = 0;
-        let attendedHours = 0;
-        const oneWeekAgo = new Date(now);
-        oneWeekAgo.setDate(oneWeekAgo.getDate() - 7);
-        
-        for (let d = new Date(start); d <= limitDate; d.setDate(d.getDate() + 1)) {
-            const dayIdx = d.getDay() === 0 ? 6 : d.getDay() - 1;
-            const dateStr = getLocalDateString(d);
-            
-            const dayClasses = currentSem.classes.filter((c: any) => c.day === dayIdx);
-            dayClasses.forEach((cls: any) => {
-                const key = `${dateStr}_${cls.id}`;
-                const logEntry = attendanceLog[key];
-                let status = 'pending';
-                let isManual = false;
-                if (typeof logEntry === 'boolean') {
-                    status = logEntry ? 'present' : 'pending';
-                } else if (logEntry) {
-                    status = logEntry.status || 'pending';
-                    isManual = !!logEntry.isManual;
-                }
-                
-                const sessionDate = new Date(d);
-                const startHour = cls.startHour || 0;
-                sessionDate.setHours(Math.floor(startHour), (startHour % 1) * 60, 0, 0);
-                
-                const isPast = sessionDate < now;
-                if (!isManual && status === 'pending' && sessionDate < oneWeekAgo) {
-                    status = 'absent';
-                }
-                
-                if (isPast && status !== 'cancelled') {
-                    const duration = cls.duration || 1;
-                    totalConductedHours += duration;
-                    if (status === 'present') {
-                        attendedHours += duration;
-                    }
-                }
-            });
-        }
-        
-        if (totalConductedHours === 0) return 100;
-        return Math.min(100, Math.max(0, Math.round((attendedHours / totalConductedHours) * 100)));
-    })() : 100;
+    // Metric 4: attendance, from the shared model so the dashboard, the
+    // schedule tab and the widget can never disagree. An unlogged class is not
+    // an absence there — it is a class nobody has logged yet.
+    const attendanceSummary = currentSem
+        ? summarizeAttendance(currentSem, new Date(), readAttendanceTarget(data?.settings))
+        : null;
+    const overallAttendance = attendanceSummary?.overall.pct ?? 100;
 
     // Metric 5: Pending Tasks Count (requirements where status !== 'submitted' && status !== 'graded')
     const pendingTasksCount = currentSem ? (() => {
@@ -542,19 +565,12 @@ export default function DashboardScreen() {
         .sort((a: any, b: any) => (a.startHour || 0) - (b.startHour || 0));
 
     /**
-     * Has the student ever actually logged attendance?
-     *
-     * Sessions left pending for more than a week auto-flip to `absent`, which
-     * is right for someone using the feature and badly wrong for someone who
-     * never opened it: a term that started five weeks ago reports 14% in red
-     * and "At risk", a frightening number that is about the feature being
-     * unused rather than about the student. Until something is logged the tile
-     * says so instead of inventing a score.
+     * Has the student logged anything this term? Until they have, the tile
+     * says so instead of inventing a score. (Unlogged classes used to flip to
+     * absent after a week, which reported 15% "At risk" for anyone who had
+     * simply not opened the tracker.)
      */
-    const attendanceTracked = Object.values(currentSem?.attendanceLog || {}).some((entry: any) => {
-        if (typeof entry === 'boolean') return entry;
-        return !!entry && !!entry.status && entry.status !== 'pending';
-    });
+    const attendanceTracked = attendanceSummary?.overall.pct != null;
 
     /**
      * Tasks and events are derived here rather than inside each section's own
@@ -613,14 +629,15 @@ export default function DashboardScreen() {
         : (semRes.equivalent > 0 ? semRes.equivalent.toFixed(2) : '--');
 
     // Attendance drives a risk colour, not just a number.
-    const attendanceTint = !attendanceTracked ? tints.tools
-        : overallAttendance >= 90 ? tints.attendance
-        : overallAttendance >= 75 ? tints.tasks
-        : tints.danger;
-    const attendanceCaption = !attendanceTracked ? 'Not tracked'
-        : overallAttendance >= 90 ? 'On track'
-        : overallAttendance >= 75 ? 'Watch it'
-        : 'At risk';
+    const attendanceStanding = attendanceSummary?.overall.standing ?? 'none';
+    const attendanceTint = attendanceStanding === 'good' ? tints.attendance
+        : attendanceStanding === 'watch' ? tints.tasks
+        : attendanceStanding === 'risk' ? tints.danger
+        : tints.tools;
+    const attendanceCaption = attendanceStanding === 'good' ? 'On track'
+        : attendanceStanding === 'watch' ? 'Watch it'
+        : attendanceStanding === 'risk' ? 'At risk'
+        : 'Not tracked';
 
     const totalUnits = (currentSem?.subjects || [])
         .reduce((sum: number, sub: any) => sum + (Number(sub.units) || 0), 0);
@@ -692,7 +709,7 @@ export default function DashboardScreen() {
             key: 'gwa',
             tint: tints.grades,
             icon: 'school' as const,
-            label: 'Sem GWA',
+            label: `Sem ${getStandingLabel(system)}`,
             value: gwaValue,
             caption: currentSem?.subjects?.length ? `${currentSem.subjects.length} subjects` : 'No subjects',
             onPress: () => router.push('/(tabs)/grades'),
@@ -731,7 +748,7 @@ export default function DashboardScreen() {
     const quickActions = [
         // Scan carries the brand wash rather than the generic "tools" sky: it is
         // the flagship feature, and it pulls the header's blue down the page.
-        { key: 'scanner', icon: 'scan' as const, tint: brandTint, label: 'Scan', hint: 'Schedule AI', onPress: () => setShowScannerModal(true) },
+        { key: 'scanner', icon: 'scan' as const, tint: brandTint, label: 'Scan', hint: 'Schedule AI', onPress: handleOpenScanner },
         { key: 'attendance', icon: 'checkmark-circle' as const, tint: tints.attendance, label: 'Attendance', hint: 'Mark today', onPress: () => router.push({ pathname: '/(tabs)/schedule', params: { viewMode: 'attendance' } }) },
         { key: 'terms', icon: 'options' as const, tint: tints.tasks, label: 'Terms', hint: 'Years & subjects', onPress: () => router.push('/(tabs)/academic-manager') },
     ];
@@ -758,6 +775,10 @@ export default function DashboardScreen() {
     const HERO_H = Math.round(158 * Math.max(1, Math.min(FONT_SCALE, 1.45)));
     const HERO_CURVE = 26;
     const STAT_LIFT = 48;
+    // The 26dp dome edge sits at ~h - 21.6 at the card corners, so lifting the
+    // first-run checklist by 36dp gives ~14dp of real corner overlap and 36dp
+    // at the centre — matching the populated band's silhouette without jumping.
+    const FIRST_RUN_LIFT = 36;
 
     return (
         <SafeAreaView edges={['left', 'right']} style={{ flex: 1, backgroundColor: theme.background }}>
@@ -780,6 +801,7 @@ export default function DashboardScreen() {
                 <View
                     style={{
                         flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center',
+                        gap: 8,
                         paddingHorizontal: GUTTER, paddingTop: 6, paddingBottom: 10,
                         width: '100%', maxWidth: 620, alignSelf: 'center',
                     }}
@@ -795,7 +817,7 @@ export default function DashboardScreen() {
                         onLongPress={() => setShowDevMenu(true)}
                         accessibilityRole="header"
                         accessibilityLabel={`${greeting}, ${displayName}`}
-                        style={{ flexDirection: 'row', alignItems: 'center', gap: 10, flex: 1 }}
+                        style={{ flexDirection: 'row', alignItems: 'center', gap: 10, flex: 1, minWidth: 0 }}
                     >
                         {/* Fin as an avatar, cropped from the launcher icon — the
                             same face the user tapped to open the app. The full-body
@@ -818,7 +840,7 @@ export default function DashboardScreen() {
                                 accessible={false}
                             />
                         </View>
-                        <View style={{ flex: 1 }}>
+                        <View style={{ flex: 1, minWidth: 0 }}>
                             <Text
                                 numberOfLines={1}
                                 adjustsFontSizeToFit
@@ -839,7 +861,11 @@ export default function DashboardScreen() {
                                 years={data?.years || []}
                                 activeYearId={activeYearId}
                                 activeSemId={activeSemId}
-                                spotlightId={SPOTLIGHT_IDS.homeTerm}
+                                // Register `homeTerm` from exactly one mounted place: while no term
+                                // exists the band CTA below owns it, and once a term is created this
+                                // app-bar trigger takes over cleanly without the CTA's unmount wiping
+                                // the tour anchor.
+                                spotlightId={hasTerm ? SPOTLIGHT_IDS.homeTerm : undefined}
                                 renderTrigger={(open, label) => (
                                     <TouchableOpacity
                                         onPress={open}
@@ -848,24 +874,24 @@ export default function DashboardScreen() {
                                         accessibilityLabel={`Active term: ${label}. Tap to switch term.`}
                                         hitSlop={{ top: 6, bottom: 6, left: 6, right: 10 }}
                                         style={{
-                                            alignSelf: 'flex-start', flexDirection: 'row', alignItems: 'center',
+                                            alignSelf: 'flex-start', maxWidth: '100%', flexDirection: 'row', alignItems: 'center',
                                             marginTop: 2, paddingVertical: 2, paddingRight: 4,
                                         }}
                                     >
                                         <Text
                                             numberOfLines={1}
-                                            style={{ maxWidth: 175, fontFamily: 'Nunito_700Bold', fontSize: 12, color: brand.onHero }}
+                                            style={{ flexShrink: 1, fontFamily: 'Nunito_700Bold', fontSize: 12, color: brand.onHero }}
                                         >
                                             {label}
                                         </Text>
-                                        <Ionicons name="chevron-down" size={12} color={brand.onHero} style={{ marginLeft: 3 }} />
+                                        <Ionicons name="chevron-down" size={12} color={brand.onHero} style={{ marginLeft: 3, flexShrink: 0 }} />
                                     </TouchableOpacity>
                                 )}
                             />
                         </View>
                     </TouchableOpacity>
 
-                    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+                    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, flexShrink: 0 }}>
                         {/* Outlined for the badge, filled for the button — so the
                             state and the call to action are not two identical white
                             pills. The badge is left unfilled for the same contrast
@@ -944,7 +970,7 @@ export default function DashboardScreen() {
                   Full-bleed on purpose: it runs past the 620dp content column
                   so the band is the page's edge, not another inset rectangle.
                  ══════════════════════════════════════════════════════════════ */}
-              {hasTerm && (
+              {hasTerm ? (
                 <View style={{ marginBottom: 18 }}>
                     <View style={{ height: HERO_H }}>
                         <View style={StyleSheet.absoluteFill}>
@@ -1067,68 +1093,100 @@ export default function DashboardScreen() {
                         </View>
                     </View>
                 </View>
+              ) : (
+                /* ══════════════════════════════════════════════════════════════
+                   FIRST RUN — no term exists yet.
+                   The brand band stays full-bleed with the same 26dp dome as the
+                   term band, leading directly with the primary action (no giant
+                   mascot box; Fin stays as the crisp app-bar avatar), while the
+                   4-step setup checklist straddles the curve underneath.
+                   ══════════════════════════════════════════════════════════════ */
+                <View style={{ marginBottom: 18 }}>
+                    <BandSurface
+                        isDark={isDark}
+                        motif="bubbles"
+                        curve={HERO_CURVE}
+                        style={{ paddingTop: 10, paddingBottom: FIRST_RUN_LIFT + 22 }}
+                    >
+                        <View style={{ width: '100%', maxWidth: 620, alignSelf: 'center', paddingHorizontal: GUTTER + 4 }}>
+                            <Text
+                                numberOfLines={2}
+                                maxFontSizeMultiplier={1.3}
+                                style={{
+                                    fontFamily: 'Nunito_900Black',
+                                    fontSize: 26,
+                                    lineHeight: 31,
+                                    color: brand.onHero,
+                                    letterSpacing: -0.6,
+                                }}
+                            >
+                                Start your first term
+                            </Text>
+                            <Text
+                                numberOfLines={2}
+                                style={{
+                                    fontFamily: 'Nunito_700Bold',
+                                    fontSize: 13.5,
+                                    lineHeight: 19,
+                                    color: brand.onHeroMuted,
+                                    marginTop: 6,
+                                }}
+                            >
+                                Subjects, classes and grades all live inside a term.
+                            </Text>
+
+                            <SpotlightTarget id={SPOTLIGHT_IDS.homeTerm} style={{ marginTop: 16 }}>
+                                <AnimatedPressable
+                                    onPress={() => setShowTermSetup(true)}
+                                    accessibilityRole="button"
+                                    accessibilityLabel="Set up my term"
+                                    style={{
+                                        minHeight: 50,
+                                        alignSelf: 'stretch',
+                                        paddingVertical: 12,
+                                        paddingHorizontal: 20,
+                                        borderRadius: Radius.lg,
+                                        flexDirection: 'row',
+                                        alignItems: 'center',
+                                        justifyContent: 'center',
+                                        backgroundColor: brand.ctaFill,
+                                        borderBottomWidth: 3,
+                                        borderBottomColor: brand.ctaLip,
+                                    }}
+                                >
+                                    <Ionicons name="sparkles" size={17} color={brand.ctaInk} style={{ marginRight: 8 }} />
+                                    <Text
+                                        maxFontSizeMultiplier={1.3}
+                                        style={{ fontFamily: 'Nunito_800ExtraBold', fontSize: 15, color: brand.ctaInk }}
+                                    >
+                                        Set up my term
+                                    </Text>
+                                </AnimatedPressable>
+                            </SpotlightTarget>
+                        </View>
+                    </BandSurface>
+
+                    <View
+                        style={{
+                            width: '100%',
+                            maxWidth: 620,
+                            alignSelf: 'center',
+                            paddingHorizontal: GUTTER,
+                            marginTop: -FIRST_RUN_LIFT,
+                        }}
+                    >
+                        <FirstRunChecklist
+                            steps={gettingStartedSteps}
+                            onSetupTerm={() => setShowTermSetup(true)}
+                            onManageTerms={() => router.push('/(tabs)/academic-manager')}
+                        />
+                    </View>
+                </View>
               )}
 
-              <View style={{ width: '100%', maxWidth: 620, alignSelf: 'center', paddingTop: hasTerm ? 0 : 2 }}>
+              <View style={{ width: '100%', maxWidth: 620, alignSelf: 'center' }}>
 
-                {!hasTerm ? (
-                    /* ── First run: no term exists yet ─────────────────────── */
-                    <View style={{ paddingHorizontal: GUTTER }}>
-                        <Card padding={0} radius={Radius['4xl']} style={{ marginTop: 8, overflow: 'hidden' }}>
-                            <View style={{
-                                backgroundColor: tints.schedule.fill,
-                                paddingTop: 26, paddingBottom: 20, alignItems: 'center',
-                                borderBottomWidth: 1, borderBottomColor: tints.schedule.line,
-                            }}>
-                                <View style={{
-                                    width: 96, height: 96, borderRadius: 30,
-                                    backgroundColor: isDark ? 'rgba(129,140,248,0.14)' : '#ffffff',
-                                    borderWidth: 2, borderColor: tints.schedule.line,
-                                    justifyContent: 'center', alignItems: 'center', overflow: 'hidden',
-                                }}>
-                                    <Image
-                                        source={require('../../assets/images/finanimated_opt.gif')}
-                                        style={{ width: 152, height: 152, transform: [{ translateY: 22 }] }}
-                                        resizeMode="contain"
-                                    />
-                                </View>
-                            </View>
-
-                            <View style={{ padding: 22, alignItems: 'center', width: '100%' }}>
-                                <Text style={{ fontFamily: 'Nunito_900Black', fontSize: 22, color: theme.text, textAlign: 'center', marginBottom: 8, letterSpacing: -0.4 }}>
-                                    Welcome to FinScholar
-                                </Text>
-                                <Text style={{ fontFamily: 'Nunito_400Regular', fontSize: 14, color: theme.textSecondary, textAlign: 'center', marginBottom: 22, lineHeight: 21 }}>
-                                    Your subjects, grades and classes all live inside a term. Let's create your first one — it takes about ten seconds.
-                                </Text>
-                                <SpotlightTarget id={SPOTLIGHT_IDS.homeTerm} style={{ width: '100%' }}>
-                                    <AnimatedPressable
-                                        onPress={() => setShowTermSetup(true)}
-                                        accessibilityRole="button"
-                                        accessibilityLabel="Set up my term"
-                                        style={{
-                                            backgroundColor: theme.primary, paddingVertical: 14, paddingHorizontal: 22,
-                                            borderRadius: Radius.lg, flexDirection: 'row', alignItems: 'center', width: '100%', justifyContent: 'center',
-                                            borderBottomWidth: 3, borderBottomColor: isDark ? '#4338ca' : '#3730a3',
-                                        }}
-                                    >
-                                        <Ionicons name="sparkles" size={18} color="#fff" style={{ marginRight: 8 }} />
-                                        <Text style={{ color: '#ffffff', fontFamily: 'Nunito_800ExtraBold', fontSize: 15 }}>Set up my term</Text>
-                                    </AnimatedPressable>
-                                </SpotlightTarget>
-                                <TouchableOpacity
-                                    onPress={() => router.push('/(tabs)/academic-manager')}
-                                    accessibilityRole="button"
-                                    accessibilityLabel="Manage academic terms"
-                                    style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'center', paddingVertical: 14, marginTop: 2 }}
-                                >
-                                    <Ionicons name="options-outline" size={15} color={theme.textSecondary} style={{ marginRight: 6 }} />
-                                    <Text style={{ color: theme.textSecondary, fontFamily: 'Nunito_700Bold', fontSize: 13.5 }}>Manage Academic Terms</Text>
-                                </TouchableOpacity>
-                            </View>
-                        </Card>
-                    </View>
-                ) : (
+                {hasTerm && (
                     <>
                 {/* ══ Setup checklist — only while something is outstanding ════ */}
                 {!checklistDismissed && gettingStartedSteps.some(step => !step.done) && (
@@ -1138,6 +1196,62 @@ export default function DashboardScreen() {
                             onDismiss={handleDismissChecklist}
                             onStartTour={handleStartTour}
                         />
+                    </FadeInItem>
+                )}
+
+                {/* ══ Guest backup nudge ══════════════════════════════════════════
+                    Replaces asking guests to sign in on every launch: it waits
+                    until there is something worth losing (utils/guestEntry.ts)
+                    and "Not now" snoozes it. */}
+                {showBackupNudge && (
+                    <FadeInItem index={1} style={{ paddingHorizontal: GUTTER, marginBottom: 16 }}>
+                        <View style={{
+                            borderRadius: Radius['2xl'], padding: 16,
+                            backgroundColor: brand.wash, borderWidth: 1, borderColor: brand.washLine,
+                        }}>
+                            <View style={{ flexDirection: 'row', alignItems: 'flex-start' }}>
+                                <View style={{
+                                    width: 40, height: 40, borderRadius: 14, marginRight: 12,
+                                    alignItems: 'center', justifyContent: 'center',
+                                    backgroundColor: theme.surface, borderWidth: 1, borderColor: brand.washLine,
+                                }}>
+                                    <Ionicons name="cloud-upload-outline" size={20} color={brand.ink} />
+                                </View>
+                                <View style={{ flex: 1 }}>
+                                    <Text style={{ fontFamily: 'Nunito_800ExtraBold', fontSize: 15, color: theme.text }}>
+                                        Back up your semester
+                                    </Text>
+                                    <Text style={{ fontFamily: 'Nunito_400Regular', fontSize: 12.5, lineHeight: 17.5, color: theme.textSecondary, marginTop: 2 }}>
+                                        {backupNudgeBody(ledgerCounts)}
+                                    </Text>
+                                </View>
+                            </View>
+                            <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'flex-end', marginTop: 12, gap: 8 }}>
+                                <TouchableOpacity
+                                    onPress={handleSnoozeBackupNudge}
+                                    activeOpacity={0.7}
+                                    accessibilityRole="button"
+                                    accessibilityLabel="Not now, remind me later"
+                                    style={{ paddingVertical: 9, paddingHorizontal: 14 }}
+                                >
+                                    <Text style={{ fontFamily: 'Nunito_700Bold', fontSize: 13.5, color: theme.textSecondary }}>Not now</Text>
+                                </TouchableOpacity>
+                                <TouchableOpacity
+                                    onPress={() => router.push({ pathname: '/login', params: { mode: 'signup' } })}
+                                    activeOpacity={0.8}
+                                    accessibilityRole="button"
+                                    accessibilityLabel="Back up your semester: sign in or create an account"
+                                    style={{
+                                        flexDirection: 'row', alignItems: 'center',
+                                        paddingVertical: 9, paddingHorizontal: 16, borderRadius: Radius.lg,
+                                        backgroundColor: brand.solid,
+                                    }}
+                                >
+                                    <Ionicons name="cloud-upload" size={15} color="#ffffff" style={{ marginRight: 6 }} />
+                                    <Text style={{ fontFamily: 'Nunito_800ExtraBold', fontSize: 13.5, color: '#ffffff' }}>Back up</Text>
+                                </TouchableOpacity>
+                            </View>
+                        </View>
                     </FadeInItem>
                 )}
 
@@ -1204,11 +1318,9 @@ export default function DashboardScreen() {
                                 ahead. Brand wash rather than the green one —
                                 this is the screen's mascot moment, so it should
                                 be in the app's own colour. */}
-                            <Image
-                                source={require('../../assets/images/happy.png')}
-                                style={{ width: 56, height: 56, marginRight: 13 }}
-                                resizeMode="contain"
-                            />
+                            <View style={{ marginRight: 13 }}>
+                                <FinPose pose="cheer" height={46} />
+                            </View>
                             <View style={{ flex: 1 }}>
                                 <Text style={{ fontFamily: 'Nunito_800ExtraBold', fontSize: 15, color: theme.text }}>
                                     You are all caught up
@@ -1453,7 +1565,7 @@ export default function DashboardScreen() {
                             return (
                                 <QuietState
                                     theme={theme} isDark={isDark} tint={tints.attendance}
-                                    image={require('../../assets/images/studying.png')}
+                                    fin="cheer"
                                     title="All clear"
                                     body="No pending tasks. You're all caught up."
                                 />
@@ -1580,7 +1692,7 @@ export default function DashboardScreen() {
                             return (
                                 <QuietState
                                     theme={theme} isDark={isDark} tint={tints.schedule}
-                                    image={require('../../assets/images/studying.png')}
+                                    fin="rest"
                                     title="Clear skies"
                                     body="No upcoming events. Smooth sailing ahead."
                                 />
@@ -1797,7 +1909,8 @@ interface QuietStateProps {
     tint: { fill: string; line: string; ink: string; solid: string };
     /** Either an Ionicon name or an image source — never both. */
     icon?: keyof typeof Ionicons.glyphMap;
-    image?: any;
+    /** A small Fin in place of the icon. */
+    fin?: FinPoseName;
     title: string;
     body: string;
 }
@@ -1808,11 +1921,13 @@ interface QuietStateProps {
  * full of real work. Earlier this was a full card, which meant two empty
  * sections could dominate the whole screen.
  */
-function QuietState({ theme, isDark, tint, icon, image, title, body }: QuietStateProps) {
+function QuietState({ theme, isDark, tint, icon, fin, title, body }: QuietStateProps) {
     return (
         <View style={{ flexDirection: 'row', alignItems: 'center', paddingVertical: 9, paddingHorizontal: 2 }}>
-            {image ? (
-                <Image source={image} style={{ width: 26, height: 26, marginRight: 9, opacity: 0.75 }} resizeMode="contain" />
+            {fin ? (
+                <View style={{ marginRight: 9, opacity: 0.85 }}>
+                    <FinPose pose={fin} height={24} />
+                </View>
             ) : (
                 <Ionicons name={icon || 'ellipse-outline'} size={15} color={theme.textTertiary} style={{ marginRight: 9 }} />
             )}

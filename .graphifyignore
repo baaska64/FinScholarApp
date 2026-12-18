@@ -1,0 +1,40 @@
+# Agent tooling, historical run archives, and editor config
+.agents/
+.claude/
+.design-canvas/
+.vscode/
+.expo/
+
+# Generated native/build output, dependencies, and static assets
+node_modules/
+android/
+ios/
+dist/
+build/
+web-build/
+assets/
+screenshots/
+patches/
+graphify-out/
+package-lock.json
+*.apk
+*.aab
+*.tsbuildinfo
+
+# One-off root helper scripts and historical scratch logs (not app code)
+add_gif_pause.py
+compress.js
+fix_headers.js
+fix_splash.py
+make_splash.py
+make_transparent.py
+ORIGINAL_REQUEST.md
+progress.md
+PROJECT.md
+RELEASE_PROCEDURE.md
+RELEASE_PROCESS.md
+root_cause.md
+TEST_INFRA.md
+TEST_READY.md
+TODO.md
+WIDGET_UPDATE_NOTES.md

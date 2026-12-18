@@ -1,0 +1,39 @@
+Keep your entire semester in one calm, fast, offline-first app — no spreadsheets, no mandatory account, and no internet required.
+
+FinScholar brings your grades, class schedule, attendance, deadlines, and spaced-repetition flashcards together under one shared subject list, so you only set up your classes once.
+
+📊 GRADES & GPA / GWA CALCULATOR
+• Supports 4.0 GPA, 5.0 GPA, 1.0 GWA, and Percentage grading systems
+• Custom weighted grading periods & components (quizzes, labs, midterms, finals)
+• Live semester, yearly, and cumulative standing with pace projections
+• Toggle subjects in or out of your GPA calculation anytime
+
+🗓️ CLASS SCHEDULE & TIMETABLE SCANNER
+• Scan a printed or digital timetable in seconds — free on-device Quick Scan (100% offline) or AI Schedule Scan (Pro) for complex grids
+• Switch seamlessly between Today's agenda, zoomable Week grid (drag & resize blocks), and Attendance view
+• Export your weekly timetable as a clean lock-screen wallpaper or shareable poster
+
+✅ ATTENDANCE TRACKER
+• One-tap Present / Absent / Cancelled logging straight from Today's view
+• Automatic attendance rate over logged hours against your custom target (e.g. 80%)
+• Per-subject absence budget so you always know where you stand
+
+📝 TASKS, EXAMS & CALENDAR
+• Deadlines grouped by urgency (Overdue → Today → Tomorrow → This Week → Later)
+• Built-in Pomodoro focus timer that stays active while you browse
+• Unified calendar combining classes, assignment deadlines, and academic milestones
+
+🧠 SMART FLASHCARDS (FSRS-6 SPACED REPETITION)
+• Powered by the modern FSRS-6 algorithm (Anki-style scheduling, minus the complicated setup)
+• Basic, Reversed (both ways), Cloze deletion, Type-in answer, and Image Occlusion cards
+• Practice Test, Speed Match, and Exam Mode for rapid pre-exam drills
+
+📱 5 NATIVE ANDROID HOME-SCREEN WIDGETS
+• Glance at your next class, today's agenda, upcoming tasks, attendance rate, and study streak straight from your home screen in Light or Dark mode
+
+🔒 OFFLINE-FIRST & PRIVATE BY DEFAULT
+• Everything is saved locally on your phone first — use the entire app without creating an account
+• Optional Google Sign-In adds cloud sync and backup across devices when you want it
+• Clean Light, Dark (true neutral graphite), and Auto themes
+
+Built for college and high-school students who want a fast, thoughtfully designed academic companion that actually respects their time.

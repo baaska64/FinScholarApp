@@ -2,7 +2,7 @@ import React, { useState } from 'react';
 import { View, Text, TouchableOpacity } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { getBrand } from '@/constants/Theme';
-import { getGradeTierLabel } from '@/utils/gradeTiers';
+import { getGradeTierLabel, getStandingNoun } from '@/utils/gradeTiers';
 import GradeScale from '@/components/ledger/GradeScale';
 
 export interface GwaFigure {
@@ -116,7 +116,7 @@ export default function GwaHero({ isDark, system, systemLabel, modeShort, sem, y
 
             <View
                 accessible
-                accessibilityLabel={`${scopeName} GWA ${fig.hasData ? valueText : 'not calculated yet'}. ${tier}.`}
+                accessibilityLabel={`${scopeName} ${getStandingNoun(system)} ${fig.hasData ? valueText : 'not calculated yet'}. ${tier}.`}
                 style={{ flexDirection: 'row', alignItems: 'center', marginTop: 14, gap: 14 }}
             >
                 <Text

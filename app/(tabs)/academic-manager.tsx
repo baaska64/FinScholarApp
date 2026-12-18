@@ -1,9 +1,11 @@
 import React, { useState, useEffect, useCallback } from 'react';
-import { View, Text, TouchableOpacity, ScrollView, Alert, TextInput, Image } from 'react-native';
+import { View, Text, TouchableOpacity, ScrollView, Alert, TextInput } from 'react-native';
+import FinPose from '@/components/ui/FinPose';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import { useColorScheme } from 'nativewind';
 import { router, useFocusEffect } from 'expo-router';
+import { useFocusedRef } from '@/components/useFocusedRef';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { supabase } from '@/services/supabaseClient';
 import { SyncService } from '@/services/SyncService';
@@ -62,9 +64,11 @@ export default function AcademicManagerScreen() {
         }, [loadLocalData])
     );
 
+    const focused = useFocusedRef();
     useEffect(() => {
         const unsubData = SyncService.subscribeDataChange(() => {
-            loadLocalData();
+            // Off screen, skip the reload; focus reloads anyway (see useFocusedRef).
+            if (focused.current) loadLocalData();
         });
         return () => {
             unsubData();
@@ -214,11 +218,9 @@ export default function AcademicManagerScreen() {
             >
                 {(!data.years || data.years.length === 0) ? (
                     <View className="items-center justify-center py-12 px-6">
-                        <Image 
-                            source={require('../../assets/images/sleeping.png')} 
-                            className="w-48 h-48 mb-6"
-                            resizeMode="contain"
-                        />
+                        <View style={{ marginBottom: 20 }}>
+                            <FinPose pose="rest" height={128} />
+                        </View>
                         <Text className={`font-nunito-bold text-center text-lg mb-2 ${isDark ? 'text-white' : 'text-slate-800'}`}>
                             Fin is taking a nap...
                         </Text>

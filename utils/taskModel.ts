@@ -110,6 +110,8 @@ export interface TaskCounts {
     graded: number;
     overdue: number;
     dueToday: number;
+    /** Unfinished and due from now to the end of the next seven days (today included, overdue not). */
+    dueThisWeek: number;
     /** Submitted + graded, as a 0–100 integer. 0 when there are no tasks. */
     completionPercent: number;
 }
@@ -120,6 +122,7 @@ export function getTaskCounts(tasks: TaskItem[], nowMs: number = Date.now()): Ta
     let graded = 0;
     let overdue = 0;
     let dueToday = 0;
+    let dueThisWeek = 0;
 
     tasks.forEach(task => {
         if (task.status === 'submitted') submitted++;
@@ -130,6 +133,7 @@ export function getTaskCounts(tasks: TaskItem[], nowMs: number = Date.now()): Ta
         const bucket = getDueBucket(task, nowMs);
         if (bucket === 'overdue') overdue++;
         else if (bucket === 'today') dueToday++;
+        if (bucket === 'today' || bucket === 'tomorrow' || bucket === 'week') dueThisWeek++;
     });
 
     const total = tasks.length;
@@ -142,6 +146,7 @@ export function getTaskCounts(tasks: TaskItem[], nowMs: number = Date.now()): Ta
         graded,
         overdue,
         dueToday,
+        dueThisWeek,
         completionPercent: total > 0 ? Math.round((done / total) * 100) : 0,
     };
 }

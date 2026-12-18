@@ -71,6 +71,20 @@ export const supabase = createClient(SUPABASE_URL, SUPABASE_ANON_KEY, {
   },
 });
 
+/**
+ * The persisted session exactly as auth-js stored it, read straight from
+ * storage without waiting on the client's network refresh. Uses the client's
+ * own `storageKey` so it can never drift from where auth-js writes.
+ * See `hasStoredSession` in utils/guestEntry.ts for why launch needs this.
+ */
+export async function readStoredAuthSession() {
+  try {
+    return await SafeStorage.getItem(supabase.auth.storageKey);
+  } catch {
+    return null;
+  }
+}
+
 // Tells Supabase to auto-refresh the token when the app comes back to the foreground
 import { AppState } from 'react-native';
 AppState.addEventListener('change', (state) => {

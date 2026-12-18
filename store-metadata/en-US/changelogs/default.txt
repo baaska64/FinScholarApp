@@ -1,0 +1,6 @@
+• Rebuilt Schedule: Today agenda, zoomable Week grid, drag-to-edit classes and lock-screen timetable export
+• New Calendar with Coming up cards, and a Tasks scoreboard with a focus timer
+• FSRS-6 flashcards with cloze and image occlusion cards
+• 5 home-screen widgets and a Light/Dark/Auto theme
+• A quick, friendly setup with Fin on first launch
+• Fixed surprise sign-outs on slow connections

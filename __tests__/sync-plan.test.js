@@ -358,6 +358,22 @@ export function runSyncPlanTests(describe, test) {
       assert.ok(probe > 0 && full > probe);
     });
 
+    test('SP4.4 A save refreshes widgets once per burst, not once per tap, and backgrounding flushes it', () => {
+      const push = sync.slice(sync.indexOf('async pushLocalChanges'), sync.indexOf('public async flushPendingPush'));
+      assert.ok(push.includes('this.scheduleSideEffects()'), 'pushLocalChanges schedules the refresh');
+      assert.ok(!push.includes('await this.triggerSideEffects()'), 'a save must not wait on the widget redraw');
+      const onBackground = sync.slice(sync.indexOf("AppState.addEventListener('change'"));
+      assert.ok(onBackground.indexOf('this.flushSideEffects()') > 0 && onBackground.indexOf('this.flushSideEffects()') < onBackground.indexOf('});'));
+    });
+
+    test('SP4.5 Tabs off screen skip ledger reloads, and still reload on focus', () => {
+      for (const tab of ['index', 'grades', 'calendar', 'requirements', 'flashcards', 'academic-manager']) {
+        const src = readSource('app/(tabs)/' + tab + '.tsx');
+        assert.ok(src.includes('useFocusedRef()'), tab + ' guards its data-change listener');
+        assert.ok(src.includes('useFocusEffect('), tab + ' reloads when it gains focus');
+      }
+    });
+
     test('SP4.3 Logout flushes before wiping, and leaving the Study tab flushes', () => {
       const profile = readSource('app/(tabs)/profile.tsx');
       const logout = profile.slice(profile.indexOf('async function handleLogout'));

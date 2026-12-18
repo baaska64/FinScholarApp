@@ -1,18 +1,37 @@
-import React, { useState } from 'react';
-import { View, Text, TouchableOpacity, Modal, ActivityIndicator, Alert, ScrollView } from 'react-native';
+import React, { useEffect, useState } from 'react';
+import { View, Text, TouchableOpacity, Modal, ActivityIndicator, ScrollView, Pressable } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import * as ImagePicker from 'expo-image-picker';
 import { useColorScheme } from 'nativewind';
-import { supabase } from '../../services/supabaseClient';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { supabase } from '@/services/supabaseClient';
 import { AlertService } from '@/components/CustomAlert';
+import { getTheme, getTints, Radius } from '@/constants/Theme';
+import { getEventLabel, getEventTint } from '@/components/calendar/calendarTheme';
+import { downscaleForAIUpload, invokeAiFunction } from '@/utils/aiImage';
+import { friendlyScanError } from '@/utils/scannerErrors';
+import AiPrivacyNote from '@/components/ui/AiPrivacyNote';
 
 export default function CalendarImportModal({ visible, onClose, onImport }: any) {
     const { colorScheme } = useColorScheme();
     const isDark = colorScheme === 'dark';
-    
+    const theme = getTheme(isDark);
+    const tints = getTints(isDark);
+    const insets = useSafeAreaInsets();
+
     const [isProcessing, setIsProcessing] = useState(false);
+    const [statusNote, setStatusNote] = useState<string | null>(null);
     const [error, setError] = useState<string | null>(null);
     const [scannedMilestones, setScannedMilestones] = useState<any[] | null>(null);
+
+    useEffect(() => {
+        if (visible) {
+            setError(null);
+            setStatusNote(null);
+            setIsProcessing(false);
+            setScannedMilestones(null);
+        }
+    }, [visible]);
 
     const pickImage = async () => {
         try {
@@ -20,182 +39,289 @@ export default function CalendarImportModal({ visible, onClose, onImport }: any)
                 mediaTypes: ['images'],
                 allowsEditing: false,
                 base64: true,
-                quality: 0.8,
+                quality: 0.85,
             });
 
             if (!result.canceled && result.assets && result.assets.length > 0) {
-                processFile(result.assets[0].uri, result.assets[0].base64 ?? undefined);
+                const prepared = await downscaleForAIUpload(result.assets[0]);
+                if (!prepared) {
+                    AlertService.alert('Error', 'Could not extract image data.');
+                    return;
+                }
+                await processImage(prepared.dataUrl);
             }
-        } catch (e) {
-            AlertService.alert("Error", "Could not pick image.");
+        } catch {
+            AlertService.alert('Error', 'Could not pick image.');
         }
     };
 
-    const processFile = async (uri: string, base64?: string) => {
+    const processImage = async (dataUrl: string) => {
         setError(null);
+        setStatusNote(null);
         setIsProcessing(true);
         try {
             const { data: { session } } = await supabase.auth.getSession();
             if (!session) {
-                throw new Error("You must be logged in to use AI FinSights.");
+                throw new Error('Sign in first to scan an academic calendar with AI.');
             }
-            if (!base64) throw new Error("Could not extract image data.");
 
-            const dataUrl = `data:image/jpeg;base64,${base64}`;
-
-            const { data: parsedEvents, error: funcError } = await supabase.functions.invoke('parse-calendar', {
-                body: { base64Data: dataUrl }
-            });
-
-            if (funcError) {
-                let errMsg = funcError.message;
-                try {
-                    const ctx = await funcError.context?.json();
-                    if (ctx?.error) errMsg = ctx.error;
-                } catch(e){}
-                throw new Error(errMsg);
-            }
+            const parsedEvents = await invokeAiFunction<any[]>(
+                supabase,
+                'parse-calendar',
+                { base64Data: dataUrl },
+                (nextAttempt, maxAttempts) =>
+                    setStatusNote(`Scanner is busy — retrying (${nextAttempt} of ${maxAttempts})…`)
+            );
 
             if (!parsedEvents || !Array.isArray(parsedEvents) || parsedEvents.length === 0) {
-                throw new Error("Could not detect any valid events from the image. Please try a clearer image.");
+                throw new Error('Could not detect any valid events from the image. Please try a clearer screenshot.');
             }
 
-            // Map and add unique IDs and checked state for the UI
-            const eventsWithId = parsedEvents.map((evt, idx) => ({ ...evt, id: idx.toString(), checked: true }));
+            const eventsWithId = parsedEvents.map((evt, idx) => ({ ...evt, id: String(idx), checked: true }));
             setScannedMilestones(eventsWithId);
-
-        } catch(err: any) {
-            setError(err.message || "An unknown error occurred.");
+        } catch (err: any) {
+            setError(friendlyScanError(err?.message));
         } finally {
+            setStatusNote(null);
             setIsProcessing(false);
         }
     };
 
     const toggleEvent = (id: string) => {
         if (!scannedMilestones) return;
-        setScannedMilestones(scannedMilestones.map(evt => 
+        setScannedMilestones(scannedMilestones.map((evt) =>
             evt.id === id ? { ...evt, checked: !evt.checked } : evt
         ));
     };
 
+    const selectedCount = scannedMilestones ? scannedMilestones.filter((e) => e.checked).length : 0;
+
     const handleConfirmImport = () => {
-        if (!scannedMilestones) return;
-        const selected = scannedMilestones.filter(evt => evt.checked).map(evt => {
-            const { id, checked, ...rest } = evt;
-            return rest;
-        });
+        if (!scannedMilestones || selectedCount === 0) return;
+        const selected = scannedMilestones
+            .filter((evt) => evt.checked)
+            .map(({ id, checked, ...rest }) => rest);
         onImport(selected);
         onClose();
     };
 
     return (
         <Modal visible={visible} transparent animationType="slide" onRequestClose={onClose}>
-            <View className="flex-1 justify-end bg-black/60">
-                <View className={`rounded-t-3xl p-6 h-[80%] ${isDark ? 'bg-slate-900' : 'bg-white'}`}>
-                    <View className="flex-row justify-between items-center mb-6">
-                        <View className="flex-row items-center">
-                            <View className="w-10 h-10 rounded-full bg-indigo-500/20 items-center justify-center mr-3">
-                                <Ionicons name={scannedMilestones ? "list-outline" : "calendar-outline"} size={20} color={isDark ? '#818cf8' : '#6366f1'} />
+            <View style={{ flex: 1, justifyContent: 'flex-end', backgroundColor: theme.overlay }}>
+                <Pressable style={{ flex: 1 }} onPress={onClose} />
+                <View
+                    style={{
+                        height: '82%',
+                        borderTopLeftRadius: Radius['4xl'],
+                        borderTopRightRadius: Radius['4xl'],
+                        backgroundColor: theme.surface,
+                        paddingTop: 12,
+                        paddingHorizontal: 20,
+                        paddingBottom: Math.max(20, insets.bottom + 12),
+                    }}
+                >
+                    <View style={{ alignItems: 'center', marginBottom: 14 }}>
+                        <View style={{ width: 44, height: 5, borderRadius: 3, backgroundColor: theme.cardBorder }} />
+                    </View>
+
+                    <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 18 }}>
+                        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12, flex: 1 }}>
+                            <View
+                                style={{
+                                    width: 40, height: 40, borderRadius: 14,
+                                    alignItems: 'center', justifyContent: 'center',
+                                    backgroundColor: tints.tools.fill,
+                                    borderWidth: 1, borderColor: tints.tools.line,
+                                }}
+                            >
+                                <Ionicons
+                                    name={scannedMilestones ? 'list-outline' : 'calendar-outline'}
+                                    size={20}
+                                    color={tints.tools.ink}
+                                />
                             </View>
-                            <Text className={`font-nunito-black text-xl ${isDark ? 'text-white' : 'text-slate-800'}`}>
-                                {scannedMilestones ? "Review Milestones" : "Auto-Import Events"}
-                            </Text>
+                            <View style={{ flex: 1 }}>
+                                <Text style={{ fontFamily: 'Nunito_900Black', fontSize: 19, color: theme.text, letterSpacing: -0.3 }}>
+                                    {scannedMilestones ? 'Review Milestones' : 'Scan School Calendar'}
+                                </Text>
+                                <Text style={{ fontFamily: 'Nunito_600SemiBold', fontSize: 12, color: theme.textTertiary }}>
+                                    {scannedMilestones
+                                        ? `${selectedCount} of ${scannedMilestones.length} selected to import`
+                                        : 'Extract exam weeks, holidays & deadlines'}
+                                </Text>
+                            </View>
                         </View>
-                        <TouchableOpacity onPress={onClose} className="p-2">
-                            <Ionicons name="close" size={24} color={isDark ? '#94a3b8' : '#64748b'} />
+                        <TouchableOpacity
+                            onPress={onClose}
+                            activeOpacity={0.7}
+                            accessibilityRole="button"
+                            accessibilityLabel="Close calendar scanner"
+                            style={{
+                                width: 34, height: 34, borderRadius: 17,
+                                alignItems: 'center', justifyContent: 'center',
+                                backgroundColor: theme.surfaceSecondary,
+                            }}
+                        >
+                            <Ionicons name="close" size={18} color={theme.textSecondary} />
                         </TouchableOpacity>
                     </View>
 
                     {error && (
-                        <View className="bg-red-500/10 p-4 rounded-2xl mb-6 flex-row items-center">
-                            <Ionicons name="alert-circle" size={20} color="#ef4444" className="mr-2" />
-                            <Text className="font-nunito text-red-500 flex-1 ml-2">{error}</Text>
+                        <View
+                            style={{
+                                flexDirection: 'row', alignItems: 'center', gap: 10,
+                                padding: 12, borderRadius: Radius.lg, marginBottom: 14,
+                                backgroundColor: tints.danger.fill,
+                                borderWidth: 1, borderColor: tints.danger.line,
+                            }}
+                        >
+                            <Ionicons name="alert-circle" size={18} color={tints.danger.ink} />
+                            <Text style={{ flex: 1, fontFamily: 'Nunito_700Bold', fontSize: 12.5, lineHeight: 17, color: tints.danger.ink }}>
+                                {error}
+                            </Text>
                         </View>
                     )}
 
                     {!scannedMilestones && !isProcessing && (
-                        <View className="flex-1 justify-center items-center px-4">
-                            <View className={`w-24 h-24 rounded-full items-center justify-center mb-6 ${isDark ? 'bg-slate-800' : 'bg-slate-100'}`}>
-                                <Ionicons name="cloud-upload" size={48} color={isDark ? '#cbd5e1' : '#94a3b8'} />
+                        <View style={{ flex: 1, justifyContent: 'center', alignItems: 'center', paddingHorizontal: 12 }}>
+                            <View
+                                style={{
+                                    width: 84, height: 84, borderRadius: 28,
+                                    alignItems: 'center', justifyContent: 'center',
+                                    backgroundColor: tints.tools.fill,
+                                    borderWidth: 1, borderColor: tints.tools.line,
+                                    marginBottom: 20,
+                                }}
+                            >
+                                <Ionicons name="sparkles" size={38} color={tints.tools.ink} />
                             </View>
-                            <Text className={`font-nunito-bold text-lg mb-2 text-center ${isDark ? 'text-white' : 'text-slate-800'}`}>
+                            <Text style={{ fontFamily: 'Nunito_900Black', fontSize: 18, color: theme.text, textAlign: 'center', marginBottom: 8 }}>
                                 Upload School Calendar
                             </Text>
-                            <Text className={`font-nunito text-center mb-8 ${isDark ? 'text-slate-400' : 'text-slate-500'}`}>
-                                Take a screenshot of your university's academic calendar and FinSights AI will automatically extract all milestones, holidays, and deadlines.
+                            <Text style={{ fontFamily: 'Nunito_400Regular', fontSize: 13.5, lineHeight: 20, color: theme.textSecondary, textAlign: 'center', marginBottom: 28, maxWidth: 300 }}>
+                                Pick a screenshot or photo of your university's academic calendar to pull in exam weeks, holidays, and key deadlines automatically.
                             </Text>
 
-                            <TouchableOpacity 
+                            <TouchableOpacity
                                 onPress={pickImage}
-                                className="w-full bg-indigo-500 py-4 rounded-2xl items-center flex-row justify-center shadow-lg shadow-indigo-500/30"
+                                activeOpacity={0.8}
+                                accessibilityRole="button"
+                                accessibilityLabel="Choose calendar image from gallery"
+                                style={{
+                                    width: '100%', height: 52, borderRadius: Radius.xl,
+                                    backgroundColor: theme.primary,
+                                    borderBottomWidth: 3, borderBottomColor: theme.primaryDark,
+                                    flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8,
+                                }}
                             >
-                                <Ionicons name="image-outline" size={20} color="white" style={{ marginRight: 8 }} />
-                                <Text className="font-nunito-black text-white text-lg">Choose from Gallery</Text>
+                                <Ionicons name="image-outline" size={20} color="#ffffff" />
+                                <Text style={{ fontFamily: 'Nunito_800ExtraBold', fontSize: 15.5, color: '#ffffff' }}>
+                                    Choose from Gallery
+                                </Text>
                             </TouchableOpacity>
+                            <AiPrivacyNote theme={theme} style={{ marginTop: 16, maxWidth: 320 }} />
                         </View>
                     )}
 
                     {isProcessing && (
-                        <View className="flex-1 justify-center items-center">
-                            <ActivityIndicator size="large" color="#6366f1" />
-                            <Text className={`font-nunito-bold mt-4 ${isDark ? 'text-white' : 'text-slate-800'}`}>Analyzing Document...</Text>
-                            <Text className={`font-nunito text-sm mt-2 text-center px-8 ${isDark ? 'text-slate-400' : 'text-slate-500'}`}>
-                                FinSights AI is extracting dates, event titles, and categorizing them. This may take a few seconds.
+                        <View style={{ flex: 1, justifyContent: 'center', alignItems: 'center', paddingHorizontal: 20 }}>
+                            <ActivityIndicator size="large" color={theme.primary} />
+                            <Text style={{ fontFamily: 'Nunito_900Black', fontSize: 16, color: theme.text, marginTop: 16 }}>
+                                Reading academic calendar…
+                            </Text>
+                            <Text style={{ fontFamily: 'Nunito_600SemiBold', fontSize: 13, lineHeight: 19, color: theme.textSecondary, textAlign: 'center', marginTop: 6 }}>
+                                {statusNote || 'Extracting dates, event titles, and term sections.'}
                             </Text>
                         </View>
                     )}
 
                     {scannedMilestones && !isProcessing && (
-                        <View className="flex-1">
-                            <TouchableOpacity 
-                                onPress={() => setScannedMilestones(null)}
-                                className="mb-4 self-end flex-row items-center"
+                        <View style={{ flex: 1 }}>
+                            <TouchableOpacity
+                                onPress={() => { setScannedMilestones(null); setError(null); }}
+                                activeOpacity={0.7}
+                                style={{ alignSelf: 'flex-end', flexDirection: 'row', alignItems: 'center', gap: 5, marginBottom: 10 }}
                             >
-                                <Ionicons name="refresh" size={16} color={isDark ? '#818cf8' : '#6366f1'} style={{ marginRight: 4 }} />
-                                <Text className={`font-nunito-bold ${isDark ? 'text-indigo-400' : 'text-indigo-600'}`}>Rescan Image</Text>
+                                <Ionicons name="refresh" size={15} color={theme.primary} />
+                                <Text style={{ fontFamily: 'Nunito_800ExtraBold', fontSize: 13, color: theme.primary }}>
+                                    Rescan Image
+                                </Text>
                             </TouchableOpacity>
 
-                            <ScrollView className="flex-1 mb-4" showsVerticalScrollIndicator={false}>
-                                {scannedMilestones.map((evt: any) => (
-                                    <TouchableOpacity 
-                                        key={evt.id} 
-                                        onPress={() => toggleEvent(evt.id)}
-                                        className={`p-4 mb-3 rounded-2xl flex-row items-center border ${
-                                            evt.checked 
-                                                ? (isDark ? 'bg-slate-800 border-indigo-500/50' : 'bg-indigo-50 border-indigo-200')
-                                                : (isDark ? 'bg-slate-800/50 border-slate-700' : 'bg-slate-50 border-slate-200')
-                                        }`}
-                                    >
-                                        <View className={`w-6 h-6 rounded mr-4 items-center justify-center border ${
-                                            evt.checked
-                                                ? 'bg-indigo-500 border-indigo-500'
-                                                : (isDark ? 'bg-slate-700 border-slate-600' : 'bg-white border-slate-300')
-                                        }`}>
-                                            {evt.checked && <Ionicons name="checkmark" size={16} color="white" />}
-                                        </View>
-                                        <View className="flex-1">
-                                            <Text className={`font-nunito-bold text-base ${isDark ? 'text-white' : 'text-slate-800'}`}>
-                                                {evt.title || evt.name || 'Untitled Event'}
-                                            </Text>
-                                            <Text className={`font-nunito text-sm mt-1 ${isDark ? 'text-slate-400' : 'text-slate-500'}`}>
-                                                {evt.date || 'Unknown Date'} • {evt.type || 'Custom'}
-                                            </Text>
-                                        </View>
-                                    </TouchableOpacity>
-                                ))}
+                            <ScrollView style={{ flex: 1, marginBottom: 14 }} showsVerticalScrollIndicator={false}>
+                                {scannedMilestones.map((evt: any) => {
+                                    const evtTint = getEventTint(evt.type, isDark);
+                                    const dateText = evt.date_end ? `${evt.date} – ${evt.date_end}` : (evt.date || 'Unknown Date');
+                                    return (
+                                        <TouchableOpacity
+                                            key={evt.id}
+                                            onPress={() => toggleEvent(evt.id)}
+                                            activeOpacity={0.75}
+                                            style={{
+                                                flexDirection: 'row', alignItems: 'center', gap: 12,
+                                                padding: 13, borderRadius: Radius.xl, marginBottom: 9,
+                                                backgroundColor: evt.checked ? theme.card : theme.surfaceSecondary,
+                                                borderWidth: 1,
+                                                borderColor: evt.checked ? evtTint.line : theme.cardBorder,
+                                            }}
+                                        >
+                                            <View
+                                                style={{
+                                                    width: 24, height: 24, borderRadius: 7,
+                                                    alignItems: 'center', justifyContent: 'center',
+                                                    backgroundColor: evt.checked ? theme.primary : theme.surface,
+                                                    borderWidth: 1.5,
+                                                    borderColor: evt.checked ? theme.primary : theme.cardBorder,
+                                                }}
+                                            >
+                                                {evt.checked && <Ionicons name="checkmark" size={15} color="#ffffff" />}
+                                            </View>
+                                            <View style={{ flex: 1 }}>
+                                                <Text
+                                                    numberOfLines={2}
+                                                    style={{
+                                                        fontFamily: 'Nunito_800ExtraBold', fontSize: 14,
+                                                        color: evt.checked ? theme.text : theme.textTertiary,
+                                                    }}
+                                                >
+                                                    {evt.title || evt.name || 'Untitled Event'}
+                                                </Text>
+                                                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 7, marginTop: 4, flexWrap: 'wrap' }}>
+                                                    <Text style={{ fontFamily: 'Nunito_600SemiBold', fontSize: 12, color: theme.textSecondary }}>
+                                                        {dateText}
+                                                    </Text>
+                                                    <View
+                                                        style={{
+                                                            paddingHorizontal: 7, paddingVertical: 1.5, borderRadius: 6,
+                                                            backgroundColor: evtTint.fill,
+                                                            borderWidth: 1, borderColor: evtTint.line,
+                                                        }}
+                                                    >
+                                                        <Text style={{ fontFamily: 'Nunito_800ExtraBold', fontSize: 10.5, color: evtTint.ink }}>
+                                                            {getEventLabel(evt.type)}
+                                                        </Text>
+                                                    </View>
+                                                </View>
+                                            </View>
+                                        </TouchableOpacity>
+                                    );
+                                })}
                             </ScrollView>
 
-                            <TouchableOpacity 
+                            <TouchableOpacity
                                 onPress={handleConfirmImport}
-                                className={`w-full py-4 rounded-2xl items-center justify-center flex-row shadow-lg ${
-                                    scannedMilestones.filter(e => e.checked).length > 0 
-                                        ? 'bg-indigo-500 shadow-indigo-500/30' 
-                                        : 'bg-slate-400 shadow-slate-400/20'
-                                }`}
-                                disabled={scannedMilestones.filter(e => e.checked).length === 0}
+                                activeOpacity={0.8}
+                                disabled={selectedCount === 0}
+                                style={{
+                                    width: '100%', height: 52, borderRadius: Radius.xl,
+                                    alignItems: 'center', justifyContent: 'center',
+                                    backgroundColor: selectedCount > 0 ? theme.primary : theme.surfaceSecondary,
+                                    borderBottomWidth: 3,
+                                    borderBottomColor: selectedCount > 0 ? theme.primaryDark : theme.cardBorder,
+                                }}
                             >
-                                <Text className="font-nunito-black text-white text-lg">
-                                    Import {scannedMilestones.filter(e => e.checked).length} Events
+                                <Text style={{ fontFamily: 'Nunito_800ExtraBold', fontSize: 15.5, color: selectedCount > 0 ? '#ffffff' : theme.textTertiary }}>
+                                    Import {selectedCount} Event{selectedCount === 1 ? '' : 's'}
                                 </Text>
                             </TouchableOpacity>
                         </View>

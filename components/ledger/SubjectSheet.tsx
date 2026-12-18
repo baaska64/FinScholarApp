@@ -4,6 +4,7 @@ import { useColorScheme } from 'nativewind';
 import KeyboardSheet from '@/components/ui/KeyboardSheet';
 import AnimatedPressable from '@/components/ui/AnimatedPressable';
 import { getTheme, getTints, Radius } from '@/constants/Theme';
+import { getStandingNoun } from '@/utils/gradeTiers';
 
 export interface SubjectDraft {
     name: string;
@@ -16,6 +17,7 @@ interface SubjectSheetProps {
     visible: boolean;
     onClose: () => void;
     initial: SubjectDraft;
+    system?: string;
     onSave: (draft: SubjectDraft) => void;
 }
 
@@ -32,7 +34,7 @@ const pctProblem = (v: string, what: string) => {
  * on the title started renaming the subject; now they are one form, reached
  * from the chips under the name.
  */
-export default function SubjectSheet({ visible, onClose, initial, onSave }: SubjectSheetProps) {
+export default function SubjectSheet({ visible, onClose, initial, system, onSave }: SubjectSheetProps) {
     const { colorScheme } = useColorScheme();
     const isDark = colorScheme === 'dark';
     const theme = getTheme(isDark);
@@ -128,7 +130,7 @@ export default function SubjectSheet({ visible, onClose, initial, onSave }: Subj
             </Text>
 
             <View style={{ flexDirection: 'row', gap: 10 }}>
-                {numberField('units', 'Units', '3', 'How much it weighs in your GWA')}
+                {numberField('units', 'Units', '3', `How much it weighs in your ${getStandingNoun(system)}`)}
                 {numberField('passingPercent', 'Pass mark', '60', 'Lowest passing score', '%')}
                 {numberField('targetValue', 'Target', d.passingPercent.trim() || '60', 'What you are aiming for', '%')}
             </View>
